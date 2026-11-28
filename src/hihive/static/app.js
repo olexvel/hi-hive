@@ -360,23 +360,60 @@ function renderProjectSwitcher() {
   document.title = projectList().length > 1 ? `${project.name} · hi-hive` : 'hi-hive';
 }
 
+function projectMenuActivity(projectId) {
+  return {
+    working: fullState.working_by_project?.[projectId] === true,
+    unread: boardTasks(fullState).some(task => task.project_id === projectId && unreadReplies.ids.has(task.id))
+  };
+}
+
+function projectMenuLabel(name, activity) {
+  return [name, activity.working && 'working', activity.unread && 'new reply'].filter(Boolean).join(', ');
+}
+
+function projectMenuIndicatorState(activity) {
+  return activity.working ? (activity.unread ? 'both' : 'working') : (activity.unread ? 'unread' : 'idle');
+}
+
+function projectMenuIndicatorTitle(activity) {
+  return activity.working ? (activity.unread ? 'Working, new reply' : 'Working') : (activity.unread ? 'New reply' : '');
+}
+
+function projectMenuPulsePhase() {
+  return `-${Math.round(performance.now() % 1500)}ms`;
+}
+
+function updateProjectMenuIndicators() {
+  if (!projectMenuOpen()) return;
+  const projects = new Map(projectList().map(project => [project.id, project]));
+  for (const item of document.getElementById('project-menu').querySelectorAll('.project-item')) {
+    const project = projects.get(item.dataset.projectId);
+    if (!project) continue;
+    const activity = projectMenuActivity(project.id);
+    item.setAttribute('aria-label', projectMenuLabel(project.name, activity));
+    const indicator = item.querySelector('.project-activity-indicator');
+    const state = projectMenuIndicatorState(activity);
+    if (indicator.dataset.state !== state) {
+      indicator.style.setProperty('--project-activity-phase', projectMenuPulsePhase());
+      indicator.dataset.state = state;
+    }
+    const title = projectMenuIndicatorTitle(activity);
+    if (title) indicator.setAttribute('title', title);
+    else indicator.removeAttribute('title');
+  }
+}
+
 function renderProjectMenu() {
   const current = currentProject()?.id;
-  const tasks = boardTasks(fullState);
+  const phase = projectMenuPulsePhase();
   const items = projectList().map(p => {
-    const mine = tasks.filter(t => t.project_id === p.id);
-    const running = (fullState.workers || []).filter(t => t.project_id === p.id).length;
-    const unread = mine.some(t => unreadReplies.ids.has(t.id));
+    const activity = projectMenuActivity(p.id);
     return `
-      <button role="menuitemradio" aria-checked="${p.id === current}" class="project-item${p.id === current ? ' current' : ''}"
+      <button role="menuitemradio" aria-checked="${p.id === current}" aria-label="${esc(projectMenuLabel(p.name, activity))}" data-project-id="${esc(p.id)}" class="project-item${p.id === current ? ' current' : ''}"
               onclick="switchProject('${esc(p.id)}')">
         <span class="project-dot" style="--project-color:${projectSwatch(p.color)}"></span>
-        <span class="project-item-name">${esc(p.name)}</span>
-        ${p.use_shared_harnesses === false ? '<span class="own-harnesses-tag" title="Uses only harnesses that select this project">own harnesses</span>' : ''}
-        <span class="project-item-meta">
-          ${unread ? '<span class="unread-dot" title="New follow-up reply"></span>' : ''}
-          ${running ? `<span title="Running tasks">${running} running</span>` : ''}
-        </span>
+        <span class="project-item-name" title="${esc(p.name)}">${esc(p.name)}</span>
+        <span class="project-activity-indicator" aria-hidden="true" data-state="${projectMenuIndicatorState(activity)}" style="--project-activity-phase:${phase}"${projectMenuIndicatorTitle(activity) ? ` title="${projectMenuIndicatorTitle(activity)}"` : ''}></span>
       </button>`;
   }).join('');
   document.getElementById('project-menu').innerHTML = `${items}<hr>
@@ -516,6 +553,7 @@ function markDisplayedRepliesRead(task) {
   card.latest_follow_up_reply_at = replyAt;
   if (unreadReplies.ids.delete(task.id)) {
     saveUnreadReplies();
+    updateProjectMenuIndicators();
     renderResults();
   }
 }
@@ -531,6 +569,7 @@ document.addEventListener('visibilitychange', () => {
 globalThis.addEventListener?.('storage', event => {
   if (event.key !== UNREAD_REPLIES_KEY) return;
   unreadReplies = parseUnreadReplies(event.newValue);
+  updateProjectMenuIndicators();
   renderResults();
 });
 let selectedTaskId = null;
@@ -705,6 +744,7 @@ async function poll() {
       hasLoadedState = true;
       stateChanged = true;
       renderProjectSound();
+      updateProjectMenuIndicators();
     }
   } catch (e) {
     if (soundSequence === soundPollSequence) { soundConnected = false; renderProjectSound(); }

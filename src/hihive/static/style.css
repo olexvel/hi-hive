@@ -1407,7 +1407,12 @@ textarea.code {
   display: inline-block;
   background: var(--project-color, var(--text-muted));
 }
-.project-menu { left: 0; right: auto; min-width: 260px; }
+.project-menu { left: 0; right: auto; min-width: 260px; max-width: min(340px, calc(100vw - 40px)); }
+@media (max-width: 480px) {
+  .header-summary { position: relative; }
+  .project-switcher.menu-wrap { position: static; }
+  .project-menu { left: 0; right: 0; min-width: 0; max-width: none; }
+}
 .project-menu .project-item {
   display: flex;
   align-items: center;
@@ -1415,34 +1420,21 @@ textarea.code {
 }
 .project-menu .project-item.current { background: var(--border); }
 .project-menu .project-item-name {
+  min-width: 0;
+  flex: 1 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.project-menu .project-item-meta {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
+.project-activity-indicator { position: relative; width: 11px; height: 11px; margin-left: auto; flex-shrink: 0; }
+.project-activity-indicator:not([data-state="idle"])::after { content: ''; position: absolute; left: 2px; top: 2px; width: 7px; height: 7px; border-radius: 50%; background: var(--primary); }
+.project-activity-indicator[data-state="working"]::after { animation: pulse 1.5s infinite; animation-delay: var(--project-activity-phase, 0ms); }
+.project-activity-indicator[data-state="both"]::before { content: ''; position: absolute; inset: 0; border-radius: 50%; background: color-mix(in srgb, var(--primary) 38%, transparent); animation: pulse 1.5s infinite; animation-delay: var(--project-activity-phase, 0ms); }
+@media (prefers-reduced-motion: reduce) {
+  .project-activity-indicator[data-state="both"]::before, .project-activity-indicator[data-state="working"]::after { animation: none; }
+  .project-activity-indicator[data-state="working"]::after { opacity: 0.7; }
 }
 .project-menu hr { border: none; border-top: 1px solid var(--border); margin: 4px 0; }
-.own-harnesses-tag {
-  font-size: 11px;
-  color: var(--warning);
-  border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
-  border-radius: 10px;
-  padding: 0 6px;
-  white-space: nowrap;
-}
-.unread-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--primary);
-}
 .workers-elsewhere {
   font-size: 12px;
   color: var(--text-muted);
