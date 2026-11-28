@@ -12,6 +12,8 @@ Update that file when the project's documentation audience, structure, or level-
 Use the domain language in [CONTEXT.md](CONTEXT.md).
 In user-facing text, call a configured way to start Claude Code or Pi a **harness**, never a coding agent.
 
+Follow the [project principles](PRINCIPLES.md) when making decisions about hi-hive.
+
 ## Team coordination
 
 Any change that touches UI or UX must be reviewed and approved by a Product designer before merging.
