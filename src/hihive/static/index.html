@@ -15,20 +15,26 @@
     <div class="brand">
       <img src="/favicon.svg" alt="" class="brand-logo" width="24" height="24">
       <h1>hi-hive</h1>
-      <div class="menu-wrap project-switcher">
-        <button class="project-btn" id="project-btn" onclick="toggleProjectMenu()" aria-haspopup="menu"
-                aria-expanded="false" aria-controls="project-menu" title="Switch project">
-          <span class="project-dot" id="project-dot"></span><span id="project-name"></span><span class="caret" aria-hidden="true">▾</span>
+      <div class="project-sound-group">
+        <div class="menu-wrap project-switcher">
+          <button class="project-btn" id="project-btn" onclick="toggleProjectMenu()" aria-haspopup="menu"
+                  aria-expanded="false" aria-controls="project-menu" title="Switch project">
+            <span class="project-dot" id="project-dot"></span><span id="project-name"></span><span class="caret" aria-hidden="true">▾</span>
+          </button>
+          <div class="menu project-menu hidden" id="project-menu" role="menu"></div>
+        </div>
+        <button type="button" class="project-sound-btn" id="project-sound-btn" data-state="off" aria-label="Sound when project is quiet, off" aria-pressed="false" aria-describedby="project-sound-help" title="Sound when this project becomes quiet: off" onclick="toggleProjectSound()" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <g class="sound-icon-off"><path d="M8.7 3A6 6 0 0 1 18 8a21.3 21.3 0 0 0 .6 5"/><path d="M17 17H3s3-2 3-9a4.67 4.67 0 0 1 .3-1.7"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/><path d="m2 2 20 20"/></g>
+            <g class="sound-icon-on"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" fill="currentColor"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></g>
+            <g class="sound-icon-blocked"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></g>
+            <circle class="sound-badge" cx="19" cy="5" r="4" fill="var(--warning)" stroke="var(--surface)" stroke-width="2"/>
+          </svg>
         </button>
-        <div class="menu project-menu hidden" id="project-menu" role="menu"></div>
       </div>
-      <button type="button" class="quiet project-sound-btn" id="project-sound-btn" aria-label="Sound when project is quiet" aria-pressed="false" aria-describedby="project-sound-help" title="Plays when this project has no queued or known active work. This does not mean every task succeeded." onclick="toggleProjectSound()" disabled>
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-2 8-2 8h16s-2-1-2-8M10 20h4"/><path class="sound-off-slash" d="M4 4l16 16"/></svg>
-        <span id="project-sound-state">Off</span>
-      </button>
       <span class="visually-hidden" id="project-sound-help">For details, open the project menu and choose Sound help.</span>
+      <span class="project-sound-blocked" id="project-sound-blocked" style="display:none"><span role="status" aria-live="polite">Sound is blocked in this tab.</span><button type="button" class="small" id="project-sound-recover" onclick="recoverProjectAudio()">Enable sound</button></span>
       <span class="project-sound-status" id="project-sound-status" role="status" aria-live="polite"></span>
-      <button type="button" class="text-btn project-sound-recover" id="project-sound-recover" onclick="recoverProjectAudio()" style="display:none">Enable sound in this tab</button>
     </div>
   </div>
   <div class="header-controls">

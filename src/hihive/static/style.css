@@ -59,12 +59,24 @@ header {
   max-width: 100%;
   min-width: 0;
 }
-.project-sound-btn { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; font-size: 11px; }
-.project-sound-btn[aria-pressed="true"] .sound-off-slash { display: none; }
-.project-sound-status { flex-basis: 100%; font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
+.brand h1 { margin-right: 6px; }
+.project-sound-group { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+.project-sound-group .project-switcher { display: flex; min-width: 0; }
+.project-sound-group .project-btn { min-width: 0; }
+.project-sound-btn { width: 26px; height: 26px; min-height: 26px; padding: 0; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; color: var(--text-muted); }
+.project-sound-btn svg { display: block; width: 15px; height: 15px; }
+.project-sound-btn .sound-icon-off, .project-sound-btn .sound-icon-on, .project-sound-btn .sound-icon-blocked, .project-sound-btn .sound-badge { display: none; }
+.project-sound-btn[data-state="off"] .sound-icon-off, .project-sound-btn[data-state="on"] .sound-icon-on, .project-sound-btn[data-state="blocked"] .sound-icon-blocked, .project-sound-btn[data-state="blocked"] .sound-badge { display: inline; }
+.project-sound-btn[data-state="on"] { background: rgba(88, 166, 255, 0.12); border-color: var(--primary); color: var(--primary); }
+.project-sound-btn[data-state="on"]:hover { background: rgba(88, 166, 255, 0.2) !important; }
+.project-sound-btn[data-state="blocked"] { background: rgba(210, 153, 34, 0.12); border-color: var(--warning); color: var(--warning); }
+.project-sound-btn[data-state="blocked"]:hover { background: rgba(210, 153, 34, 0.2) !important; }
+.project-sound-blocked { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--warning); min-width: 0; }
+.project-sound-blocked span { overflow-wrap: anywhere; }
+.project-sound-blocked button { flex-shrink: 0; }
+.project-sound-status { font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
 .project-sound-status:empty { display: none; }
 .project-sound-status.is-error { color: var(--error); }
-.project-sound-recover { font-size: 12px; }
 
 .brand-logo {
   display: block;
@@ -1370,7 +1382,7 @@ textarea.code {
 }
 
 /* Projects */
-.project-switcher { margin-left: 6px; min-width: 0; }
+.project-switcher { min-width: 0; }
 .project-btn {
   min-height: 0;
   line-height: normal;
@@ -1379,7 +1391,7 @@ textarea.code {
   gap: 8px;
   padding: 4px 10px 4px 9px;
   font-weight: 600;
-  max-width: min(260px, 100%);
+  max-width: 260px;
 }
 .project-btn #project-name {
   overflow: hidden;

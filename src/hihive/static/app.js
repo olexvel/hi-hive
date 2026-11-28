@@ -151,6 +151,7 @@ let soundConnected = false;
 let soundInstance = null;
 let soundPollSequence = 0;
 let soundNotice = null;
+let soundNoticeTimer = null;
 const soundGenerations = new Map();
 const soundDisabling = new Set();
 
@@ -179,7 +180,14 @@ async function playProjectSound() {
 }
 
 function soundStatus(projectId, message, error = false) {
+  clearTimeout(soundNoticeTimer);
   soundNotice = message ? {projectId, message, error} : null;
+  if (message === 'Test sound started.') {
+    const notice = soundNotice;
+    soundNoticeTimer = setTimeout(() => {
+      if (soundNotice === notice) { soundNotice = null; renderProjectSound(); }
+    }, 3000);
+  }
   renderProjectSound();
 }
 
@@ -190,16 +198,19 @@ function renderProjectSound() {
   const button = document.getElementById('project-sound-btn');
   button.disabled = soundBusy || !sound || !soundConnected;
   button.setAttribute('aria-pressed', String(enabled));
-  document.getElementById('project-sound-state').textContent = enabled ? 'On' : 'Off';
   const ready = soundReady && projectAudio?.state === 'running';
-  const recover = document.getElementById('project-sound-recover');
-  recover.style.display = enabled && !ready ? '' : 'none';
-  recover.disabled = soundBusy;
+  const blocked = enabled && !ready;
+  const state = blocked ? 'blocked' : enabled ? 'on' : 'off';
+  button.setAttribute('data-state', state);
+  button.setAttribute('aria-label', `Sound when project is quiet, ${blocked ? 'blocked in this tab' : state}`);
+  button.title = `Sound when this project becomes quiet: ${blocked ? 'blocked in this tab' : state}`;
+  document.getElementById('project-sound-blocked').style.display = blocked ? '' : 'none';
+  document.getElementById('project-sound-recover').disabled = soundBusy;
   const notices = [];
-  if (soundNotice && (soundNotice.error || ready || soundNotice.projectId !== projectId)) notices.push(soundNotice);
-  if (enabled && !ready) notices.push({projectId, message: 'Sound needs to be enabled in this tab.', error: true});
+  if (!blocked && soundNotice) notices.push(soundNotice);
   const status = document.getElementById('project-sound-status');
   status.textContent = notices.map(notice => {
+    if (notice.projectId === projectId && notice.message === 'Test sound started.') return notice.message;
     const name = projectList().find(project => project.id === notice.projectId)?.name;
     return `${name || 'Project'}: ${notice.message}`;
   }).join(' ');
