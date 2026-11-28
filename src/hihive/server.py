@@ -320,6 +320,24 @@ def create_app(pool, token, manage_pool=True):
             return error(404, "Project not found")
         return JSONResponse({"ok": True})
 
+    def project_sound(request, body):
+        try:
+            result = pool.set_project_sound(request.path_params["id"], body.get("enabled"))
+        except HiveError as failure:
+            return error(400, str(failure))
+        if result is None:
+            return error(404, "Project not found")
+        return JSONResponse(result)
+
+    def claim_project_sound(request, body):
+        try:
+            result = pool.claim_project_sound(request.path_params["id"], body.get("event_id"))
+        except HiveError as failure:
+            return error(400, str(failure))
+        if result is None:
+            return error(404, "Project not found")
+        return JSONResponse({"claimed": result})
+
     def session_preview(request, body):
         try:
             result = pool.preview_session_import(body.get("project_id"), body.get("harness_id"), body.get("session_id"))
@@ -525,6 +543,8 @@ def create_app(pool, token, manage_pool=True):
         Route("/api/projects", run(create_project), methods=["POST"]),
         Route("/api/backup", run(backup), methods=["POST"]),
         Route("/api/projects/{id}", run(delete_project), methods=["DELETE"]),
+        Route("/api/projects/{id}/sound", run(project_sound), methods=["PUT"]),
+        Route("/api/projects/{id}/sound/claim", run(claim_project_sound), methods=["POST"]),
         Route("/api/session-import/preview", run(session_preview), methods=["POST"]),
         Route("/api/session-import", run(session_import_task), methods=["POST"]),
         Route("/api/tasks", run(add_task, agents=True), methods=["POST"]),

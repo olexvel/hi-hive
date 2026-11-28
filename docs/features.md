@@ -39,6 +39,19 @@ When the variable is missing or empty, the bridge must refuse to run `hihive`; o
 Agents running directly on the host can read `~/.hihive/token`, so this limit protects only agents that cannot read that file, such as containers that do not mount `~/.hihive/`.
 See [adr/0003-projects-and-scoped-tokens.md](adr/0003-projects-and-scoped-tokens.md) for the design.
 
+## Project sound
+
+Use the bell beside the project name to turn sound on or off for that project.
+When you turn it on, Hive starts a short test sound.
+While it is enabled, Hive can play a sound each time work starts and that project becomes quiet, with no queued or known active work.
+Projects with their bells on stay monitored when you switch projects.
+The sound does not mean every task succeeded, and a later message can start work again.
+
+Keep Hive open and allow audio in your browser.
+A hidden tab may play late, and a closed browser cannot play a sound.
+After reloading, you may need to enable sound in that tab again.
+If sound cannot play, check your browser and device audio settings, then try the action shown in Hive.
+
 ## Output actions
 
 Output actions turn a custom tag in an agent's answer into a button.

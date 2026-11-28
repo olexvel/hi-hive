@@ -220,6 +220,163 @@ test('imported fork requires first ownership confirmation', async () => {
   assert.equal(sent[0], '/api/tasks/task/fork'); assert.equal(sent[1].imported_session_confirmed, true);
 });
 
+test('project sound uses the compact icon-only variant and keeps long names beside the bell', () => {
+  const html = fs.readFileSync('src/hihive/static/index.html', 'utf8');
+  const css = fs.readFileSync('src/hihive/static/style.css', 'utf8');
+  assert.match(html, /class="project-sound-group"[^]*class="menu-wrap project-switcher"[^]*id="project-sound-btn"/);
+  assert.doesNotMatch(html, /id="project-sound-state"/);
+  assert.match(html, /stroke-width="1\.8"/);
+  assert.match(html, /Sound is blocked in this tab\.<\/span><button[^>]*>Enable sound<\/button>/);
+  assert.match(css, /\.project-sound-group\s*\{[^}]*inline-flex[^}]*gap:\s*6px[^}]*min-width:\s*0[^}]*max-width:\s*100%/);
+  assert.match(css, /\.project-sound-btn\s*\{[^}]*width:\s*26px;\s*height:\s*26px;\s*min-height:\s*26px;\s*padding:\s*0/);
+  assert.match(css, /\.project-sound-btn svg\s*\{[^}]*width:\s*15px;\s*height:\s*15px/);
+  assert.match(css, /\.project-sound-btn\[data-state="blocked"\]:hover\s*\{\s*background:\s*rgba\(210, 153, 34, 0\.2\)/);
+  assert.match(css, /\.project-btn\s*\{[^}]*max-width:\s*260px/);
+  assert.match(css, /\.project-btn #project-name\s*\{[^}]*text-overflow:\s*ellipsis/);
+  assert.match(css, /\.brand h1\s*\{\s*margin-right:\s*6px/);
+  assert.doesNotMatch(css, /\.project-switcher\s*\{[^}]*margin-left/);
+});
+
+test('project sound states and short-lived success notice', () => {
+  const { context, document } = client();
+  const timers = new Map(); let nextId = 0;
+  context.setTimeout = (fn, delay) => { assert.equal(delay, 3000); timers.set(++nextId, fn); return nextId; };
+  context.clearTimeout = id => timers.delete(id);
+  vm.runInContext("configCache={projects:[{id:'p',name:'Project'}]}; currentProjectId='p'; fullState.project_sounds={p:{enabled:false}}; soundConnected=true; renderProjectSound()", context);
+  const bell = document.getElementById('project-sound-btn');
+  assert.equal(bell['data-state'], 'off'); assert.equal(bell['aria-pressed'], 'false'); assert.match(bell['aria-label'], /off/);
+  vm.runInContext("fullState.project_sounds.p.enabled=true; projectAudio={state:'running'}; soundReady=true; soundStatus('p','Test sound started.')", context);
+  assert.equal(bell['data-state'], 'on'); assert.equal(bell['aria-pressed'], 'true'); assert.match(bell.title, /on/);
+  assert.match(document.getElementById('project-sound-status').textContent, /Test sound started/);
+  [...timers.values()][0]();
+  assert.equal(document.getElementById('project-sound-status').textContent, '');
+  vm.runInContext("projectAudio.state='suspended'; renderProjectSound()", context);
+  assert.equal(bell['data-state'], 'blocked'); assert.equal(bell['aria-pressed'], 'true'); assert.match(bell['aria-label'], /blocked in this tab/);
+});
+
+test('project bell tests audio before enabling and stays off on failure', async () => {
+  const { context, document } = client();
+  vm.runInContext("configCache = {projects:[{id:'p', name:'Project'}]}; currentProjectId='p'; fullState.project_sounds={p:{enabled:false,event_id:0,claimable:false}}; soundConnected=true", context);
+  let writes = 0, plays = 0;
+  context.playProjectSound = async () => { plays++; vm.runInContext("projectAudio={state:'running'}; soundReady=true", context); };
+  context.fetch = async (_url, options) => { writes++; assert.equal(JSON.parse(options.body).enabled, true); return {ok:true}; };
+  context.poll = async () => { vm.runInContext('fullState.project_sounds.p.enabled = true', context); return true; };
+  await vm.runInContext('toggleProjectSound()', context);
+  assert.equal(plays, 1); assert.equal(writes, 1);
+  assert.equal(document.getElementById('project-sound-btn')['aria-pressed'], 'true');
+  assert.equal(document.getElementById('project-sound-status').textContent, 'Test sound started.');
+  vm.runInContext('fullState.project_sounds.p.enabled = false', context);
+  context.playProjectSound = async () => { throw new Error('blocked'); };
+  await vm.runInContext('toggleProjectSound()', context);
+  assert.equal(writes, 1);
+  assert.equal(document.getElementById('project-sound-btn')['aria-pressed'], 'false');
+  assert.match(document.getElementById('project-sound-status').textContent, /Sound could not play/);
+});
+
+test('sound notice names the originating project and recovery is contextual', async () => {
+  const { context, document } = client();
+  vm.runInContext("configCache = {projects:[{id:'a',name:'Alpha'},{id:'b',name:'Beta'}]}; currentProjectId='b'; fullState.project_sounds={a:{enabled:true,event_id:1},b:{enabled:true,event_id:1}}; soundConnected=true; soundReady=false; renderProjectSound()", context);
+  assert.equal(document.getElementById('project-sound-blocked').style.display, '');
+  assert.equal(document.getElementById('project-sound-btn')['data-state'], 'blocked');
+  await vm.runInContext("claimProjectSound('a', 2)", context);
+  assert.equal(document.getElementById('project-sound-status').textContent, '');
+  vm.runInContext("currentProjectId='a'; soundNotice=null; renderProjectSound()", context);
+  assert.equal(document.getElementById('project-sound-blocked').style.display, '');
+  context.playProjectSound = async () => vm.runInContext("projectAudio={state:'running'}; soundReady=true", context);
+  await vm.runInContext('recoverProjectAudio()', context);
+  assert.equal(document.getElementById('project-sound-blocked').style.display, 'none');
+  assert.equal(document.getElementById('project-sound-status').textContent, 'Test sound started.');
+  vm.runInContext("projectAudio.state='suspended'; renderProjectSound()", context);
+  assert.equal(document.getElementById('project-sound-blocked').style.display, '');
+  assert.equal(document.getElementById('project-sound-status').textContent, '');
+});
+
+test('a late enable response names its original project after a switch', async () => {
+  const { context, document } = client();
+  vm.runInContext("configCache = {projects:[{id:'a',name:'Alpha'},{id:'b',name:'Beta'}]}; currentProjectId='a'; fullState.project_sounds={a:{enabled:false,event_id:0},b:{enabled:false,event_id:0}}; soundConnected=true", context);
+  let finish;
+  context.playProjectSound = async () => {};
+  context.fetch = () => new Promise(resolve => { finish = resolve; });
+  context.poll = async () => true;
+  const pending = vm.runInContext('toggleProjectSound()', context);
+  await new Promise(resolve => setImmediate(resolve));
+  vm.runInContext("currentProjectId='b'", context);
+  finish({ok:true});
+  await pending;
+  assert.equal(document.getElementById('project-sound-status').textContent, 'Alpha: Test sound started.');
+  assert.equal(document.getElementById('project-sound-btn')['aria-pressed'], 'false');
+});
+
+test('sound help is discoverable and returns focus to the project control', () => {
+  const html = fs.readFileSync('src/hihive/static/index.html', 'utf8');
+  assert.match(html, /For details, open the project menu and choose Sound help/);
+  const { context, document } = client();
+  const projectButton = document.getElementById('project-btn');
+  projectButton.focus = () => { document.activeElement = projectButton; };
+  let dialog;
+  context.showMessage = (message, title) => { dialog = [message, title, document.activeElement]; };
+  vm.runInContext('openSoundHelp()', context);
+  assert.equal(dialog[1], 'Sound help');
+  assert.match(dialog[0], /Turning on the bell starts a test sound/);
+  assert.match(dialog[0], /Each time work starts and this project becomes quiet/);
+  assert.match(dialog[0], /Projects with their bells on stay monitored when you switch projects/);
+  assert.match(dialog[0], /Queued tasks count even when paused/);
+  assert.match(dialog[0], /does not mean every task succeeded/);
+  assert.match(dialog[0], /closed browser cannot play sound/);
+  assert.equal(dialog[2], projectButton);
+});
+
+test('project sound baselines reload and monitors all projects without stale replay', async () => {
+  const { context } = client();
+  let plays = 0; const claims = [];
+  context.playProjectSound = async () => { plays++; };
+  context.fetch = async (url, options) => { claims.push([url, JSON.parse(options.body)]); return {ok:true, json:async () => ({claimed:true})}; };
+  context.snapshot = {instance:'a', project_sounds:{one:{enabled:true,event_id:10,claimable:true}, two:{enabled:true,event_id:4,claimable:false}}};
+  vm.runInContext("projectAudio = {state:'running'}; soundReady = true; observeProjectSounds(snapshot)", context);
+  assert.equal(claims.length, 0);
+  context.snapshot.project_sounds.two = {enabled:true,event_id:5,claimable:true};
+  vm.runInContext('observeProjectSounds(snapshot)', context);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(claims, [['/api/projects/two/sound/claim', {event_id:5}]]);
+  assert.equal(plays, 1);
+  vm.runInContext('observeProjectSounds(snapshot)', context);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(plays, 1);
+  vm.runInContext('soundConnected = false', context);
+  context.snapshot.project_sounds.one = {enabled:true,event_id:11,claimable:true};
+  vm.runInContext('observeProjectSounds(snapshot)', context);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(plays, 1, 'reconnection does not play an event missed while offline');
+});
+
+test('a pending claim does not play after the user disables that project', async () => {
+  const { context } = client();
+  let finish, plays = 0;
+  context.playProjectSound = async () => { plays++; };
+  context.fetch = () => new Promise(resolve => { finish = resolve; });
+  vm.runInContext("projectAudio = {state:'running'}; soundReady = true; fullState.project_sounds = {p:{enabled:true}}", context);
+  const pending = vm.runInContext("claimProjectSound('p', 2)", context);
+  vm.runInContext("soundDisabling.add('p')", context);
+  finish({ok:true, json:async () => ({claimed:true})});
+  await pending;
+  assert.equal(plays, 0);
+});
+
+test('only the tab that atomically claims an event attempts sound', async () => {
+  const a = client(), b = client(); let claimed = false, plays = 0;
+  for (const instance of [a,b]) {
+    instance.context.playProjectSound = async () => { plays++; };
+    instance.context.fetch = async () => ({ok:true, json:async () => { const won = !claimed; claimed = true; return {claimed:won}; }});
+    instance.context.snapshot = {instance:'run', project_sounds:{p:{enabled:true,event_id:1,claimable:false}}};
+    vm.runInContext("projectAudio = {state:'running'}; soundReady = true; observeProjectSounds(snapshot)", instance.context);
+    instance.context.snapshot.project_sounds.p = {enabled:true,event_id:2,claimable:true};
+  }
+  vm.runInContext('observeProjectSounds(snapshot)', a.context);
+  vm.runInContext('observeProjectSounds(snapshot)', b.context);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(plays, 1);
+});
+
 test('paused banner Resume appears only for an open phone overlay without changing its height', () => {
   const css = fs.readFileSync('src/hihive/static/style.css', 'utf8');
   const html = fs.readFileSync('src/hihive/static/index.html', 'utf8');

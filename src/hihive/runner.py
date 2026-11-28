@@ -127,6 +127,11 @@ class LiveRunner:
                 return dict(IDLE_BACKGROUND)
             return self.protocol.background_activity()
 
+    def project_work_snapshot(self):
+        with self._lock:
+            return {"state": self._state,
+                    "pending": self._state not in ("closing", "exited") and self.protocol.project_work_pending()}
+
     def stop_snapshot(self):
         with self._lock:
             return {"state": self._state,
@@ -596,10 +601,13 @@ class LiveRunner:
         self._last_event = {key: event[key] for key in ("type", "subtype") if key in event}
         with self._lock:
             previous = self.protocol.background_activity()
+            work_pending = self.protocol.project_work_pending()
             self.protocol.event(self, event)
             activity = self.protocol.background_activity()
             if activity != previous:
                 self._emit("background_activity", activity)
+            if self.protocol.project_work_pending() != work_pending:
+                self._emit("project_work", self.protocol.project_work_pending())
 
     def _cleanup(self, process, status):
         if process is None:

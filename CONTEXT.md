@@ -9,6 +9,10 @@ A group of tasks, templates, and review sections with its own working directory 
 Every task belongs to exactly one project.
 _Avoid_: Workspace, which is easy to confuse with the working directory.
 
+**Project quiet**:
+A project has no queued tasks or known task work still in progress, including follow-ups, reviews, stopping work, and background work.
+An idle harness alone does not make a project busy.
+
 **Running task slots**:
 The shared capacity used to decide when queued tasks can start across all projects.
 Follow-up work also counts toward usage, but can start even when all slots are occupied.
