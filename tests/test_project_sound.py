@@ -217,6 +217,51 @@ def test_claude_background_handoff_is_known_work():
     assert not protocol.project_work_pending()
 
 
+def test_sound_toggle_storage_failure_rolls_back_and_retries(test_dir, monkeypatch):
+    from hihive import HiveError, pool as pool_module
+    pool = make_pool(test_dir)
+    project = next(iter(pool._projects))
+    write = pool_module._write_json_atomic
+    def fail(*_args):
+        raise OSError("storage unavailable")
+    monkeypatch.setattr(pool_module, "_write_json_atomic", fail)
+    with pytest.raises(HiveError, match="Cannot persist"):
+        pool.set_project_sound(project, True)
+    assert pool.state()["project_sounds"][project] == {"enabled": False, "event_id": 0, "claimable": False}
+    monkeypatch.setattr(pool_module, "_write_json_atomic", write)
+    assert pool.set_project_sound(project, True) == {"enabled": True, "event_id": 0, "claimable": False}
+    assert make_pool(test_dir).state()["project_sounds"][project]["enabled"]
+
+
+def test_quiet_event_storage_failure_never_claims_and_retries(test_dir, monkeypatch):
+    from hihive import pool as pool_module
+    clock = [100.0]
+    monkeypatch.setattr("hihive.pool.time.monotonic", lambda: clock[0])
+    pool = make_pool(test_dir)
+    project = next(iter(pool._projects))
+    pool.set_project_sound(project, True)
+    task = pool.add_task("work", project_id=project)
+    with pool._lock:
+        pool._tasks[task]["status"] = "completed"
+        pool._bump_version()
+        pool._tick_project_sounds()
+        clock[0] += 2.1
+        write = pool_module._write_json_atomic
+        def fail(*_args):
+            raise OSError("storage unavailable")
+        monkeypatch.setattr(pool_module, "_write_json_atomic", fail)
+        pool._tick_project_sounds()
+    assert pool.state()["project_sounds"][project] == {"enabled": True, "event_id": 0, "claimable": False}
+    assert not pool.claim_project_sound(project, 1)
+    monkeypatch.setattr(pool_module, "_write_json_atomic", write)
+    with pool._lock:
+        pool._tick_project_sounds()
+    assert pool.state()["project_sounds"][project] == {"enabled": True, "event_id": 1, "claimable": True}
+    assert pool.claim_project_sound(project, 1)
+    assert not pool.claim_project_sound(project, 1)
+    assert make_pool(test_dir).state()["project_sounds"][project] == {"enabled": True, "event_id": 1, "claimable": False}
+
+
 def test_sound_routes_are_full_user_only(test_dir):
     pool = make_pool(test_dir)
     project = next(iter(pool._projects))
