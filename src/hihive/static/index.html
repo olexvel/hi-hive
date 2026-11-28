@@ -22,6 +22,13 @@
         </button>
         <div class="menu project-menu hidden" id="project-menu" role="menu"></div>
       </div>
+      <button type="button" class="quiet project-sound-btn" id="project-sound-btn" aria-label="Sound when project is quiet" aria-pressed="false" aria-describedby="project-sound-help" title="Plays when this project has no queued or known active work. This does not mean every task succeeded." onclick="toggleProjectSound()" disabled>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-2 8-2 8h16s-2-1-2-8M10 20h4"/><path class="sound-off-slash" d="M4 4l16 16"/></svg>
+        <span id="project-sound-state">Off</span>
+      </button>
+      <span class="visually-hidden" id="project-sound-help">For details, open the project menu and choose Sound help.</span>
+      <span class="project-sound-status" id="project-sound-status" role="status" aria-live="polite"></span>
+      <button type="button" class="text-btn project-sound-recover" id="project-sound-recover" onclick="recoverProjectAudio()" style="display:none">Enable sound in this tab</button>
     </div>
   </div>
   <div class="header-controls">
@@ -602,7 +609,7 @@
 
 <!-- Message Modal -->
 <div class="modal-overlay hidden" id="message-modal">
-  <div class="modal" style="width:380px">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="message-title" aria-describedby="message-text" style="width:380px">
     <div class="modal-header">
       <h3 id="message-title">Notice</h3>
       <button class="icon-btn" aria-label="Close" onclick="requestCloseModal('message-modal')">✕</button>

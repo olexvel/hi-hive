@@ -55,8 +55,16 @@ header {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-shrink: 0;
+  flex-wrap: wrap;
+  max-width: 100%;
+  min-width: 0;
 }
+.project-sound-btn { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; font-size: 11px; }
+.project-sound-btn[aria-pressed="true"] .sound-off-slash { display: none; }
+.project-sound-status { flex-basis: 100%; font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
+.project-sound-status:empty { display: none; }
+.project-sound-status.is-error { color: var(--error); }
+.project-sound-recover { font-size: 12px; }
 
 .brand-logo {
   display: block;
@@ -1362,7 +1370,7 @@ textarea.code {
 }
 
 /* Projects */
-.project-switcher { margin-left: 6px; }
+.project-switcher { margin-left: 6px; min-width: 0; }
 .project-btn {
   min-height: 0;
   line-height: normal;
@@ -1371,7 +1379,7 @@ textarea.code {
   gap: 8px;
   padding: 4px 10px 4px 9px;
   font-weight: 600;
-  max-width: 260px;
+  max-width: min(260px, 100%);
 }
 .project-btn #project-name {
   overflow: hidden;
