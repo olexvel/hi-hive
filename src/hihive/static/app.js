@@ -1,6 +1,6 @@
 // Predefined colors for templates/tasks
 const TASK_COLORS = [
-  { id: 'slate',   label: 'Slate',   swatch: '#58a6ff' },
+  { id: 'slate',   label: 'Slate',   swatch: '#6f8fb3' },
   { id: 'emerald', label: 'Emerald', swatch: '#3fb950' },
   { id: 'amber',   label: 'Amber',   swatch: '#d29922' },
   { id: 'rose',    label: 'Rose',    swatch: '#f85149' },
