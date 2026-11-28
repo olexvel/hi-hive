@@ -1251,11 +1251,22 @@ class PoolManager:
 
     # --- Serialization ---
 
+    def _task_working(self, task):
+        if task.get("status") in ACTIVE or tm.outstanding(task):
+            return True
+        runner = task.get("runner")
+        if not runner:
+            return False
+        snapshot = runner.project_work_snapshot() if hasattr(runner, "project_work_snapshot") else {"state": runner.state, "pending": False}
+        return (snapshot["state"] in ("starting", "active") or snapshot["pending"]
+                or bool(task.get("stopping_work") and snapshot["state"] != "exited"))
+
     def _state_unlocked(self, project_id=None):
         queued, running, completed = [], [], []
         running_total = 0
         restart_work_total = 0
         running_by_project = {}
+        working_by_project = {key: False for key in self._projects if not project_id or key == project_id}
         for task_id in self._task_order:
             task = self._tasks[task_id]
             active = task["status"] in ACTIVE
@@ -1270,6 +1281,8 @@ class PoolManager:
                 restart_work_total += 1
             if project_id and task["project_id"] != project_id:
                 continue
+            if self._task_working(task):
+                working_by_project[task["project_id"]] = True
             placement = "completed" if task.get("result_placement") else task["status"]
             if placement == "queued":
                 queued.append(self._serialize_task(task))
@@ -1289,6 +1302,7 @@ class PoolManager:
             # Workers across all projects: the worker limit is shared.
             "running_total": running_total,
             "running_by_project": running_by_project,
+            "working_by_project": working_by_project,
             "restart_work_total": restart_work_total,
             "prevent_sleep_when_running": self._prevent_sleep_when_running,
             "show_task_cost": self._show_task_cost,
