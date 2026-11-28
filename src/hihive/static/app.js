@@ -409,10 +409,10 @@ function renderProjectMenu() {
   const items = projectList().map(p => {
     const activity = projectMenuActivity(p.id);
     return `
-      <button role="menuitemradio" aria-checked="${p.id === current}" aria-label="${esc(projectMenuLabel(p.name, activity))}" data-project-id="${esc(p.id)}" class="project-item${p.id === current ? ' current' : ''}"
-              onclick="switchProject('${esc(p.id)}')">
+      <button role="menuitemradio" aria-checked="${p.id === current}" aria-label="${escapeAttribute(projectMenuLabel(p.name, activity))}" data-project-id="${escapeAttribute(p.id)}" class="project-item${p.id === current ? ' current' : ''}"
+              onclick="switchProject(this.dataset.projectId)">
         <span class="project-dot" style="--project-color:${projectSwatch(p.color)}"></span>
-        <span class="project-item-name" title="${esc(p.name)}">${esc(p.name)}</span>
+        <span class="project-item-name" title="${escapeAttribute(p.name)}">${esc(p.name)}</span>
         <span class="project-activity-indicator" aria-hidden="true" data-state="${projectMenuIndicatorState(activity)}" style="--project-activity-phase:${phase}"${projectMenuIndicatorTitle(activity) ? ` title="${projectMenuIndicatorTitle(activity)}"` : ''}></span>
       </button>`;
   }).join('');

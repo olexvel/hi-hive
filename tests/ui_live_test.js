@@ -238,12 +238,27 @@ test('project menu shows one fixed activity dot with accessible states and no qu
   const css = fs.readFileSync('src/hihive/static/style.css', 'utf8');
   assert.match(css, /\.project-item-name\s*\{[^}]*min-width:\s*0[^}]*flex:\s*1 1 auto[^}]*text-overflow:\s*ellipsis/);
   assert.match(css, /\.project-activity-indicator\s*\{[^}]*width:\s*11px[^}]*height:\s*11px/);
+  assert.match(css, /:not\(\[data-state="idle"\]\)::after\s*\{[^}]*width:\s*7px;\s*height:\s*7px/);
   assert.match(css, /\[data-state="working"\]::after\s*\{[^}]*animation:\s*pulse 1\.5s/);
-  assert.match(css, /\[data-state="both"\]::before\s*\{[^}]*animation:\s*pulse 1\.5s/);
+  assert.match(css, /\[data-state="both"\]::before\s*\{[^}]*inset:\s*0[^}]*animation:\s*pulse 1\.5s/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.project-activity-indicator\[data-state="both"\]::before,\s*\.project-activity-indicator\[data-state="working"\]::after\s*\{\s*animation:\s*none/);
   assert.match(css, /\[data-state="working"\]::after\s*\{\s*opacity:\s*0\.7/);
   assert.match(css, /@media \(max-width: 480px\)\s*\{[^}]*\.header-summary\s*\{\s*position:\s*relative/);
   assert.match(css, /\.project-switcher\.menu-wrap\s*\{\s*position:\s*static/);
   assert.match(css, /\.project-menu\s*\{\s*left:\s*0;\s*right:\s*0;\s*min-width:\s*0;\s*max-width:\s*none/);
+});
+
+test('project menu escapes names and IDs in attributes without changing visible names', () => {
+  const { context, document } = client();
+  context.badName = 'Name " onmouseover="alert(1) <tag> & \'quote\'';
+  context.badId = 'id" onclick="alert(1)';
+  vm.runInContext("configCache={projects:[{id:badId,name:badName}]}; currentProjectId=badId; fullState={queue:[],workers:[],results:[],working_by_project:{}}; renderProjectMenu()", context);
+  const html = document.getElementById('project-menu').innerHTML;
+  assert.match(html, /aria-label="Name &quot; onmouseover=&quot;alert\(1\) &lt;tag&gt; &amp; &#39;quote&#39;"/);
+  assert.match(html, /title="Name &quot; onmouseover=&quot;alert\(1\) &lt;tag&gt; &amp; &#39;quote&#39;"/);
+  assert.match(html, /data-project-id="id&quot; onclick=&quot;alert\(1\)"/);
+  assert.match(html, /onclick="switchProject\(this\.dataset\.projectId\)"/);
+  assert.match(html, />Name " onmouseover="alert\(1\) &lt;tag&gt; &amp; 'quote'<\/span>/);
 });
 
 test('open project menu updates activity in place on poll without losing focus', async () => {
@@ -269,6 +284,18 @@ test('open project menu updates activity in place on poll without losing focus',
   assert.equal(row['aria-label'], 'Alpha');
   assert.equal(icon.dataset.state, 'idle'); assert.equal(icon.title, undefined);
   assert.equal(document.activeElement, row); assert.equal(rebuilds, 0);
+  const check = (state, label) => {
+    assert.equal(icon.dataset.state, state); assert.equal(row['aria-label'], label);
+    assert.equal(document.activeElement, row); assert.equal(menu.querySelectorAll()[0], row); assert.equal(rebuilds, 0);
+  };
+  vm.runInContext("fullState.working_by_project.a=true; updateProjectMenuIndicators()", context);
+  check('working', 'Alpha, working');
+  vm.runInContext("fullState.results=[{id:'r',project_id:'a'}]; unreadReplies.ids.add('r'); updateProjectMenuIndicators()", context);
+  check('both', 'Alpha, working, new reply');
+  vm.runInContext("fullState.working_by_project.a=false; updateProjectMenuIndicators()", context);
+  check('unread', 'Alpha, new reply');
+  vm.runInContext("unreadReplies.ids.delete('r'); updateProjectMenuIndicators()", context);
+  check('idle', 'Alpha');
 });
 
 test('project sound uses the compact icon-only variant and keeps long names beside the bell', () => {
