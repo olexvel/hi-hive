@@ -30,6 +30,7 @@ from . import session_import
 SAVE_INTERVAL = 2  # seconds between auto-saves (debounced)
 SLEEP_PREVENTION_GRACE_SECS = 5 * 60
 COST_REFRESH_INTERVAL = 5  # seconds between transcript re-reads for a running task
+PROJECT_QUIET_SECONDS = 2
 LEGACY_TASK_HARNESS_ID = "claude-code"
 ACTIVE = ("running", "reviewing")
 FINISHED = ("completed", "failed", "cancelled")
@@ -136,6 +137,7 @@ class PoolManager:
         self._harnesses = []
         self._default_harness = None
         self._projects = {}
+        self._project_sounds = {}
         self._review_sections = {}
         self._templates = {}
         self._output_actions = []
@@ -156,6 +158,8 @@ class PoolManager:
         self._output_actions = output_actions.normalize_all(self._output_actions)
         if not self._projects:
             self._create_first_project()
+        # Retained queued work is still work; restored interrupted runs are not.
+        self._mark_busy_projects()
 
     def start(self):
         self._running = True
@@ -770,6 +774,7 @@ class PoolManager:
                 if item.get("only") is not None and project_id in item["only"]:
                     item["only"] = [i for i in item["only"] if i != project_id]
             del self._projects[project_id]
+            self._project_sounds.pop(project_id, None)
             self._save_config()
             self._bump_version()
             return True
@@ -993,9 +998,107 @@ class PoolManager:
             self._bump_version()
             return True
 
+    # --- Project quiet sound ---
+
+    def _sound_state(self, project_id):
+        return self._project_sounds.setdefault(project_id, {"enabled": False, "event_id": 0,
+                                        "claimable": False, "busy_seen": False, "quiet_since": None})
+
+    def _project_busy(self, project_id, include_cleanup=True):
+        for task in self._tasks.values():
+            if task.get("project_id") != project_id:
+                continue
+            if task.get("status") == "queued" or task.get("status") in ACTIVE or tm.outstanding(task):
+                return True
+            if task.get("pending_review") and not task.get("cancel_requested"):
+                return True
+            runner = task.get("runner")
+            if not runner:
+                continue
+            snapshot = runner.project_work_snapshot() if hasattr(runner, "project_work_snapshot") else {"state": runner.state, "pending": False}
+            if snapshot["state"] in ("starting", "active") or snapshot["pending"]:
+                return True
+            if include_cleanup and snapshot["state"] == "closing":
+                return True
+        return False
+
+    def _note_project_busy(self, project_id):
+        state = self._sound_state(project_id)
+        if state["enabled"]:
+            state.update(busy_seen=True, quiet_since=None, claimable=False)
+
+    def _mark_busy_projects(self):
+        for project_id, state in list(self._project_sounds.items()):
+            if state["enabled"] and project_id in self._projects and self._project_busy(project_id, include_cleanup=False):
+                self._note_project_busy(project_id)
+
+    def _tick_project_sounds(self):
+        moment = time.monotonic()
+        for project_id, state in list(self._project_sounds.items()):
+            if not state["enabled"] or project_id not in self._projects:
+                continue
+            if self._project_busy(project_id):
+                state["quiet_since"] = None
+                continue
+            if not state["busy_seen"]:
+                continue
+            if state["quiet_since"] is None:
+                state["quiet_since"] = moment
+            elif moment - state["quiet_since"] >= PROJECT_QUIET_SECONDS:
+                state["event_id"] += 1
+                self.version += 1
+                try:
+                    self._save_state(strict=True)
+                except HiveError:
+                    state["event_id"] -= 1
+                    continue
+                state.update(claimable=True, busy_seen=False, quiet_since=None)
+
+    def set_project_sound(self, project_id, enabled):
+        if not isinstance(enabled, bool):
+            raise HiveError("Enabled must be true or false")
+        with self._lock:
+            if project_id not in self._projects:
+                return None
+            self._poll_live_runners()
+            state = self._sound_state(project_id)
+            if state["enabled"] == enabled:
+                return {"enabled": state["enabled"], "event_id": state["event_id"], "claimable": state["claimable"]}
+            previous = dict(state)
+            state.update(enabled=enabled, claimable=False, quiet_since=None,
+                         busy_seen=enabled and self._project_busy(project_id, include_cleanup=False))
+            self.version += 1
+            try:
+                self._save_state(strict=True)
+            except HiveError:
+                state.update(previous)
+                self.version += 1
+                raise
+            return {"enabled": state["enabled"], "event_id": state["event_id"], "claimable": False}
+
+    def claim_project_sound(self, project_id, event_id):
+        if not isinstance(event_id, int) or isinstance(event_id, bool) or event_id < 0:
+            raise HiveError("Invalid project sound event ID")
+        with self._lock:
+            if project_id not in self._projects:
+                return None
+            self._poll_live_runners()
+            state = self._sound_state(project_id)
+            if not state["enabled"] or not state["claimable"] or state["event_id"] != event_id:
+                return False
+            if self._project_busy(project_id):
+                if self._project_busy(project_id, include_cleanup=False):
+                    self._note_project_busy(project_id)
+                    self._bump_version()
+                return False
+            state["claimable"] = False
+            self._bump_version()
+            return True
+
     # --- Persistence ---
 
     def _bump_version(self):
+        self._mark_busy_projects()
         self.version += 1
         self._maybe_save()
 
@@ -1010,6 +1113,8 @@ class PoolManager:
         data = {
             "schema_version": SCHEMA_VERSION,
             "projects": self._projects,
+            "project_sounds": {key: {"enabled": bool(value["enabled"]), "event_id": value["event_id"]}
+                               for key, value in self._project_sounds.items() if key in self._projects},
             "tasks": {task_id: _persist_task(task) for task_id, task in self._tasks.items()},
             "task_order": self._task_order,
             "review_sections": self._review_sections,
@@ -1076,6 +1181,13 @@ class PoolManager:
             self._projects[record["id"]] = record
         if not self._projects:
             raise HiveError("The state file has no projects")
+        for key, value in (raw.get("project_sounds") or {}).items():
+            if key in self._projects and isinstance(value, dict):
+                event_id = value.get("event_id", 0)
+                if not isinstance(event_id, int) or isinstance(event_id, bool) or event_id < 0:
+                    raise HiveError("Invalid project sound event ID")
+                self._project_sounds[key] = {"enabled": value.get("enabled") is True, "event_id": event_id,
+                                             "claimable": False, "busy_seen": False, "quiet_since": None}
         for key, section in (raw.get("review_sections") or {}).items():
             section_id = str(section.get("id") or key)
             self._review_sections[section_id] = _review_section_record({**section, "id": section_id}, self._projects)
@@ -1169,6 +1281,10 @@ class PoolManager:
             "version": self.version,
             "instance": self._instance_id,
             "paused": self._paused,
+            "project_sounds": {key: {"enabled": bool(self._sound_state(key)["enabled"]),
+                                       "event_id": self._sound_state(key)["event_id"],
+                                       "claimable": self._sound_state(key)["claimable"]}
+                               for key in self._projects if not project_id or key == project_id},
             "max_parallel": self._max_parallel,
             # Workers across all projects: the worker limit is shared.
             "running_total": running_total,
@@ -1298,6 +1414,7 @@ class PoolManager:
                         self._bump_version()
                 if not self._paused:
                     self._fill_pool(checked)
+                self._tick_project_sounds()
                 self._update_sleep_preventer()
                 self._maybe_save()
             time.sleep(0.3)
@@ -1457,6 +1574,10 @@ class PoolManager:
         """Apply one runner event. Returns False when the event changed nothing visible."""
         if kind == "diagnostic":
             return False  # RunnerDiagnostics already wrote this event to the journal.
+        if kind == "project_work":
+            if data:
+                self._note_project_busy(task["project_id"])
+            return True
         if kind in ("background_activity", "compaction"):
             return True  # Read live from the runner when serializing; only the version changes.
         if kind == "warning":

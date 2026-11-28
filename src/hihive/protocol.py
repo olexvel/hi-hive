@@ -30,6 +30,9 @@ class LiveProtocol:
     def background_activity(self) -> dict:
         return dict(IDLE_BACKGROUND)
 
+    def project_work_pending(self) -> bool:
+        return False
+
     def validate_args(self, args):
         for arg in args:
             if arg.split("=")[0] in RESERVED_ARGS:
@@ -163,6 +166,9 @@ class ClaudeStreamProtocol(LiveProtocol):
             "task_count": len(self._background_tasks),
             "preparing_reply": bool(self._background_reply_pending and self._turn_active and not self._background_tasks),
         }
+
+    def project_work_pending(self):
+        return bool(self._turn_active or self._background_tasks or self._background_reply_pending)
 
     def idle_shutdown_ready(self, runner):
         """Ask Claude whether it is idle before closing it.
