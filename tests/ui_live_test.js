@@ -103,12 +103,22 @@ test('session import uses a word boundary for labels and compacts only preview b
 test('session import entry and selector show only supported project harnesses', async () => {
   const { context, document } = client();
   context.loadConfig = async () => {};
-  vm.runInContext("configCache = {projects:[{id:'p', available_harnesses:['native','wrapper'], default_harness:'wrapper'}], harnesses:[{id:'native',name:'Native',session_import_supported:true},{id:'wrapper',name:'Wrapper',session_import_supported:false}]}; currentProjectId = 'p'", context);
+  vm.runInContext("configCache = {projects:[{id:'p', available_harnesses:['native','wrapper','other'], default_harness:'wrapper'}], harnesses:[{id:'native',name:'Native',session_import_supported:true},{id:'wrapper',name:'Shell wrapper',type:'pi',command:'/bin/sh',session_import_supported:true},{id:'other',name:'Other',session_import_supported:false}]}; currentProjectId = 'p'", context);
   await vm.runInContext('openAddTask()', context);
   assert.equal(document.getElementById('import-mode-toggle').style.display, '');
   assert.match(document.getElementById('import-harness').innerHTML, /Native/);
-  assert.doesNotMatch(document.getElementById('import-harness').innerHTML, /Wrapper/);
-  vm.runInContext('configCache.harnesses[0].session_import_supported = false', context);
+  assert.match(document.getElementById('import-harness').innerHTML, /Shell wrapper/);
+  assert.doesNotMatch(document.getElementById('import-harness').innerHTML, /Other/);
+  vm.runInContext('setImportMode(true)', context);
+  document.getElementById('import-harness').value = 'wrapper';
+  document.getElementById('import-session-id').value = 'session-id';
+  let request;
+  context.fetch = async (url, options) => { request = [url, JSON.parse(options.body)]; return {ok:false, json:async () => ({error:'Session directory is unavailable or unsafe'})}; };
+  await vm.runInContext('lookupImportSession()', context);
+  assert.equal(request[0], '/api/session-import/preview');
+  assert.equal(request[1].harness_id, 'wrapper');
+  assert.match(document.getElementById('import-status').textContent, /Session directory is unavailable or unsafe/);
+  vm.runInContext('configCache.harnesses[0].session_import_supported = false; configCache.harnesses[1].session_import_supported = false', context);
   await vm.runInContext('openAddTask()', context);
   assert.equal(document.getElementById('import-mode-toggle').style.display, 'none');
 });

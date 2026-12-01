@@ -18,11 +18,12 @@ Rerun the installer after installing Claude Code or Pi, or add a harness manuall
 ## Imported sessions
 
 Hive can import a local Pi or Claude Code session that belongs to the project working directory.
-Import requires a supported native harness and the full session ID.
+Import requires a Pi or Claude Code harness and the full session ID.
+Shell wrappers are allowed, but Hive must be able to find and read the session files.
 Hive may leave the initial prompt or answer empty when it cannot identify them safely.
 Follow-ups continue the original harness session, so do not use the same session in another process at the same time.
 Hive checks file ownership and permissions, but does not verify access control lists or protect against another process running as the same user.
-If the harness executable changes, delete the Hive task and import the session again before continuing.
+When Hive can safely identify the harness executable, a change to that executable requires you to delete the Hive task and import the session again before continuing.
 Retry is unavailable for imported sessions.
 Deleting an imported task from Hive never deletes or changes the original harness session file.
 

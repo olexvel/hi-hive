@@ -78,11 +78,19 @@ def test_pi_rejects_bad_parent_and_mismatched_cwd(tmp_path, monkeypatch):
         session_import.read_pi(str(cwd), [], "id")
 
 
+@pytest.mark.parametrize('kind,command,expected', [
+    ('pi', '/bin/sh', True), ('claude-code', 'custom-claude-wrapper', True),
+    ('pi', 'missing-command', True), ('unknown', 'pi', False),
+])
+def test_import_eligibility_depends_only_on_harness_type(kind, command, expected):
+    assert session_import.native_harness({'type': kind, 'command': command}) is expected
+
+
 def test_native_executable_rejects_symlink_swap_during_validation(tmp_path, monkeypatch):
     first = tmp_path / "first"
     second = tmp_path / "second"
-    first.write_bytes(b"\\x7fELFfirst")
-    second.write_bytes(b"\\x7fELFsecond")
+    first.write_bytes(b"\x7fELFfirst")
+    second.write_bytes(b"\x7fELFsecond")
     first.chmod(0o755)
     second.chmod(0o755)
     command = tmp_path / "claude"
@@ -91,7 +99,7 @@ def test_native_executable_rejects_symlink_swap_during_validation(tmp_path, monk
     real_read = os.read
     def swap(fd, count):
         data = real_read(fd, count)
-        if data == b"\\x7fELF":
+        if data == b"\x7fELF":
             command.unlink()
             command.symlink_to(second)
         return data

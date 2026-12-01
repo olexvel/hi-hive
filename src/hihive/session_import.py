@@ -19,8 +19,7 @@ CLAUDE_ID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-
 
 
 def native_executable(harness):
-    """Return the identity of the exact verified local executable, or None."""
-    kind = harness.get("type")
+    """Return a safely resolved executable identity, if available."""
     command = str(harness.get("command") or "")
     resolved = shutil.which(command)
     if not resolved:
@@ -34,7 +33,7 @@ def native_executable(harness):
                 info = os.fstat(fd)
                 if not stat.S_ISREG(info.st_mode) or info.st_uid not in (0, os.getuid()) or info.st_mode & 0o022:
                     return None
-                magic = os.read(fd, 4)
+                os.read(fd, 4)
                 after = os.fstat(fd)
                 current = os.stat(Path(path).name, dir_fd=directory, follow_symlinks=False)
                 identity = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
@@ -47,22 +46,7 @@ def native_executable(harness):
             os.close(directory)
     except (HiveError, OSError):
         return None
-    valid = False
-    if kind == "pi" and "/node_modules/" in path:
-        for directory in Path(path).parents:
-            if directory.name == "pi-coding-agent":
-                try:
-                    package = json.loads(_safe_bytes(directory / "package.json", 1024 * 1024, allow_root=True)[0])
-                    executable = package.get("bin", {}).get("pi")
-                    valid = (package.get("name") in ("@earendil-works/pi-coding-agent", "@mariozechner/pi-coding-agent")
-                             and isinstance(executable, str) and os.path.realpath(directory / executable) == path)
-                except (HiveError, OSError, ValueError, AttributeError):
-                    pass
-                break
-    elif kind == "claude-code":
-        valid = os.path.basename(command) == "claude" and magic in (
-            b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xca\xfe\xba\xbe")
-    if not valid or shutil.which(command) != resolved or os.path.realpath(resolved) != path:
+    if shutil.which(command) != resolved or os.path.realpath(resolved) != path:
         return None
     return {"executable": path, "executable_device": info.st_dev, "executable_inode": info.st_ino,
             "executable_size": info.st_size, "executable_mtime_ns": info.st_mtime_ns,
@@ -70,7 +54,7 @@ def native_executable(harness):
 
 
 def native_harness(harness):
-    return native_executable(harness) is not None
+    return harness.get("type") in ("pi", "claude-code")
 
 
 def _directory(path):
@@ -149,6 +133,8 @@ def _header(path):
 
 
 def executable_identity_matches(source):
+    if "executable" not in source:
+        return True
     path = source["executable"]
     try:
         directory = _directory(Path(path).parent)

@@ -265,16 +265,16 @@ class PoolManager:
     def preview_session_import(self, project_id, harness_id, session_id):
         with self._lock:
             project, harness = self._import_snapshot(project_id, harness_id, session_id)
+        if not session_import.native_harness(harness):
+            raise HiveError("This harness type does not support session import")
         executable = session_import.native_executable(harness)
-        if not executable:
-            raise HiveError("Session import requires a supported native local harness")
         cwd = os.path.realpath(os.path.expanduser(project["work_dir"]))
         if not os.path.isdir(cwd):
             raise HiveError("Project working directory is unavailable")
         args = list(harness.get("args") or [])
         result = (session_import.read_pi(cwd, args, session_id) if harness["type"] == "pi"
                   else session_import.read_claude(cwd, session_id))
-        result["source"].update(executable)
+        result["source"].update(executable or {})
         result["source"].update(cwd=cwd, harness_id=harness_id,
                                 command=harness["command"], args=args, kind=harness["type"])
         with self._lock:
@@ -334,16 +334,16 @@ class PoolManager:
         harness = snapshot["harness"]
         cwd = snapshot["cwd"]
         args = list(harness.get("args") or [])
+        if not session_import.native_harness(harness):
+            raise HiveError("This harness type does not support session import")
         executable = session_import.native_executable(harness)
-        if not executable:
-            raise HiveError("Session import requires a supported native local harness")
         try:
             _, current = session_import._read(source["path"])
         except HiveError:
             if snapshot["interrupted"]:
                 raise HiveError("This session changed while Hive was interrupted, so Hive will not continue it. Check the session, then delete this task and import it again.") from None
             raise
-        current.update(executable)
+        current.update(executable or {})
         current.update(cwd=cwd, harness_id=snapshot["harness_id"], command=harness["command"], args=args,
                        kind=harness["type"])
         if current != source:

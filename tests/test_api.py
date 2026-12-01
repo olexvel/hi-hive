@@ -79,6 +79,41 @@ def test_session_import_preview_and_create(api, monkeypatch, tmp_path, mock_nati
     assert path.read_text() == '{"type":"session"}\n'
 
 
+def test_session_import_shell_wrapper_reaches_real_pi_parser(api, test_dir):
+    wrapper = os.path.join(test_dir, "model-wrapper")
+    with open(wrapper, "w") as file:
+        file.write('#!/bin/sh\nexec pi --model example "$@"\n')
+    os.chmod(wrapper, 0o755)
+    directory = os.path.join(test_dir, "sessions")
+    os.mkdir(directory)
+    path = os.path.join(directory, "timestamp_session-id.jsonl")
+    with open(path, "w") as file:
+        file.write(json.dumps({"type": "session", "version": 3, "id": "session-id", "cwd": test_dir}) + "\n")
+        file.write(json.dumps({"type": "message", "id": "a", "parentId": None,
+                               "message": {"role": "user", "content": "question"}}) + "\n")
+    harness = api.pool._harnesses[0]
+    harness.update(command=wrapper, args=["--session-dir", directory, "--model", "example"])
+    assert api.client.get('/api/config').json()['harnesses'][0]['session_import_supported'] is True
+    body = {"project_id": api.task["project_id"], "harness_id": "pi", "session_id": "session-id"}
+    response = api.client.post('/api/session-import/preview', json=body, headers=TRUSTED)
+    assert response.status_code == 200, response.text
+    assert response.json()['prompt'] == 'question'
+    assert api.pool.preview_session_import(**body)['source']['executable'] == os.path.realpath(wrapper)
+    with open(wrapper, 'a') as file:
+        file.write('# changed\n')
+    changed = api.client.post('/api/session-import', json={**body, 'preview_token': response.json()['preview_token']}, headers=TRUSTED)
+    assert changed.status_code == 409
+    assert 'changed' in changed.json()['error'].lower()
+    harness['command'] = os.path.join(test_dir, 'missing-command')
+    assert api.client.get('/api/config').json()['harnesses'][0]['session_import_supported'] is True
+    response = api.client.post('/api/session-import/preview', json=body, headers=TRUSTED)
+    assert response.status_code == 200
+    harness['args'] = ['--session-dir', os.path.join(test_dir, 'missing')]
+    response = api.client.post('/api/session-import/preview', json=body, headers=TRUSTED)
+    assert response.status_code == 400
+    assert 'Session directory is unavailable or unsafe' in response.json()['error']
+
+
 def test_done_is_independent_of_execution_status_and_unmarking_succeeds(api):
     for status in ("queued", "running", "reviewing", "completed", "failed", "cancelled"):
         api.task["status"] = status
