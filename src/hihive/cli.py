@@ -87,7 +87,7 @@ COMMAND_DESCRIPTIONS = {
     'results': 'List completed tasks. Defaults to 20 root tasks; use --all or --limit to change that.',
     'show': 'Show task output; --review, --followup and --full select conversation views.',
     'wait': 'Wait for a task to finish.', 'label': 'Change a task label.',
-    'followup': 'Send a message or stop the active conversation. --wait waits for settlement.', 'cancel': 'Cancel a task.',
+    'followup': 'Send a message or stop the active conversation. --wait waits until the reply finishes and prints it.', 'cancel': 'Cancel a task.',
     'retry': 'Retry a task.', 'fork': 'Fork a task.', 'open': 'Open the web UI.',
     'help': 'Show help.', 'serve': 'Run the server in the foreground.',
     'health': 'Check server health.', 'setup-harnesses': 'Detect and configure harnesses.',
@@ -161,7 +161,7 @@ def parse_arguments(command, args, allow_project=True):
         elif not literal and value.startswith('-'):
             option, equals, attached = value.partition('=')
             if option not in spec or (equals and not spec[option]):
-                hint = ' Use -- before a positional value beginning with -.' if command in ('start', 'import', 'show', 'wait', 'label', 'followup', 'cancel', 'retry', 'fork') else ''
+                hint = ' To send text that starts with -, put -- before it.' if command in ('start', 'label', 'followup', 'fork') else ''
                 raise ValueError(f'Unknown option: {value}.{hint}')
             if option in options:
                 raise ValueError(f'Option specified more than once: {option}.')
@@ -183,7 +183,14 @@ def parse_arguments(command, args, allow_project=True):
             positionals.append(value)
         index += 1
     if len(positionals) < minimum:
-        raise ValueError('Missing required arguments.')
+        required = {
+            'import': ('session ID',), 'show': ('task ID',), 'wait': ('task ID',),
+            'label': ('task ID', 'label'), 'followup': ('task ID',), 'cancel': ('task ID',),
+            'retry': ('task ID',), 'fork': ('task ID', 'prompt'), 'service': ('service action',),
+        }
+        items = required.get(command, ())
+        item = items[len(positionals)] if len(positionals) < len(items) else 'required arguments'
+        raise ValueError(f'Missing {item}.')
     if len(positionals) > maximum:
         raise ValueError('Too many positional arguments.')
     if command == 'start':
@@ -199,7 +206,7 @@ def parse_arguments(command, args, allow_project=True):
         if '--cancel' in options and (len(positionals) != 1 or '--wait' in options or '--confirm-session-ownership' in options):
             raise ValueError('--cancel cannot be combined with a message, --wait or --confirm-session-ownership.')
         if '--cancel' not in options and len(positionals) != 2:
-            raise ValueError('Followup requires a task ID and message.')
+            raise ValueError('Missing message.')
     if command == 'show' and sum(flag in options for flag in ('--review', '--followup', '--full')) > 1:
         raise ValueError('Choose only one of --review, --followup or --full.')
     if command == 'results' and '--all' in options and '--limit' in options:
@@ -210,7 +217,7 @@ def parse_arguments(command, args, allow_project=True):
         raise ValueError(f"Invalid port: {options['--port']}.")
     if command == 'service':
         if positionals[0] not in ('install', 'uninstall', 'status', 'restart', 'available', 'installed'):
-            raise ValueError('Unknown service action: ' + positionals[0])
+            raise ValueError(f'Unknown service action: {positionals[0]}.')
         if '--port' in options and positionals[0] != 'install':
             raise ValueError('--port is only supported for service install.')
     return positionals, options

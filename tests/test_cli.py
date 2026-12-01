@@ -205,7 +205,7 @@ def test_parse_errors_explain_separator_and_equals_forms(capsys, monkeypatch):
         HiHiveCLI().run(['followup', 'id', '--stdin'])
     error = capsys.readouterr().err
     assert 'Unknown option: --stdin.' in error
-    assert 'Use -- before a positional value beginning with -.' in error
+    assert 'To send text that starts with -, put -- before it.' in error
     assert 'Usage: hihive' in error
     with pytest.raises(Exit):
         HiHiveCLI().run(['start', '-p', '--something'])
@@ -215,6 +215,43 @@ def test_parse_errors_explain_separator_and_equals_forms(capsys, monkeypatch):
     error = capsys.readouterr().err
     assert 'Provide a template or use -p with a prompt.' in error
     assert '--label requires' not in error
+
+
+@pytest.mark.parametrize(('argv', 'reason'), [
+    (['show'], 'Missing task ID.'), (['wait'], 'Missing task ID.'),
+    (['label'], 'Missing task ID.'), (['label', 'id'], 'Missing label.'),
+    (['followup'], 'Missing task ID.'), (['followup', 'id'], 'Missing message.'),
+    (['fork'], 'Missing task ID.'), (['fork', 'id'], 'Missing prompt.'),
+    (['import'], 'Missing session ID.'), (['service'], 'Missing service action.'),
+    (['service', 'bogus'], 'Unknown service action: bogus.'),
+])
+def test_parse_error_names_missing_item_and_has_final_punctuation(argv, reason, capsys, monkeypatch):
+    from hihive import cli as cli_module
+    monkeypatch.delenv('HIVE_TOKEN', raising=False)
+    with pytest.raises(SystemExit) as failure:
+        cli_module.main(argv)
+    captured = capsys.readouterr()
+    error = str(failure.value.code) if isinstance(failure.value.code, str) else captured.err
+    assert error.splitlines()[0] == reason
+    assert error.splitlines()[1].startswith('Usage: ')
+
+
+def test_separator_hint_only_for_free_text_commands(monkeypatch, capsys):
+    monkeypatch.delenv('HIVE_TOKEN', raising=False)
+    for argv in (['show', '--bad'], ['wait', '--bad'], ['retry', '--bad'], ['import', '--bad']):
+        with pytest.raises(Exit):
+            HiHiveCLI().run(argv)
+        assert 'To send text' not in capsys.readouterr().err
+    for argv in (['followup', 'id', '--bad'], ['fork', 'id', '--bad'], ['label', 'id', '--bad'], ['start', '--bad']):
+        with pytest.raises(Exit):
+            HiHiveCLI().run(argv)
+        assert 'To send text that starts with -, put -- before it.' in capsys.readouterr().err
+
+
+def test_followup_help_describes_wait(capsys):
+    from hihive import cli as cli_module
+    cli_module.main(['followup', '--help'])
+    assert '--wait waits until the reply finishes and prints it.' in capsys.readouterr().out
 
 
 def test_parser_accepts_mixed_order_quoted_values_and_separator():
