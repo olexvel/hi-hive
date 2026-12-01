@@ -86,6 +86,10 @@ def test_pi_configured_sessions_root_search_and_errors(tmp_path):
     header = {'type': 'session', 'version': 3, 'id': 'id', 'cwd': str(cwd)}
     save(file, [header])
     assert session_import.read_pi(str(cwd), [], 'id', sessions_dir=str(root))['source']['path'] == str(file)
+    explicit = tmp_path / 'explicit-sessions'
+    explicit_file = explicit / 'timestamp_id.jsonl'
+    save(explicit_file, [header])
+    assert session_import.read_pi(str(cwd), ['--session-dir', str(explicit)], 'id', sessions_dir=str(root))['source']['path'] == str(explicit_file)
     with pytest.raises(HiveError) as missing:
         session_import.read_pi(str(cwd), [], 'unknown', sessions_dir=str(root))
     assert str(root) in str(missing.value)
