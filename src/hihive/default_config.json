@@ -6,6 +6,7 @@
   "prevent_sleep_when_running": false,
   "show_task_cost": false,
   "default_harness": null,
+  "harness_icon_migrated": true,
   "harnesses": [],
   "output_actions": []
 }

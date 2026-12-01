@@ -23,37 +23,17 @@ function colorDot(colorId) {
 
 function harnessMarkerHtml(harness) {
   const icon = (harness.icon || '').trim();
-  return icon && icon !== '◆' ? `<span class="harness-glyph">${esc(icon)}</span>`
+  return icon ? `<span class="harness-glyph" aria-hidden="true">${esc(icon)}</span>`
     : `<span class="harness-dot" style="--harness-accent:${harnessSwatch(harness.color)}" aria-hidden="true"></span>`;
 }
 
 function harnessOptionLabel(harness) {
   const icon = (harness.icon || '').trim();
-  return `${icon && icon !== '◆' ? `${esc(icon)} ` : ''}${esc(harness.name)}`;
+  return `${icon ? `${esc(icon)} ` : ''}${esc(harness.name)}`;
 }
 
 function harnessById(id) {
   return (configCache?.harnesses || []).find(h => h.id === id) || null;
-}
-
-// The harness name itself is the identifier on a card — shortened so a long
-// id can't crowd the meta row.
-function harnessTag(name) {
-  const n = (name || '').trim();
-  return n.length > 14 ? `${n.slice(0, 13)}…` : n;
-}
-
-// Harness chip for task cards: a tinted, accent-bordered tag carrying the
-// harness name. Colour alone was not distinguishable at this size, so the name
-// does the work and the colour only reinforces it. A custom icon is kept; the
-// default diamond is dropped since it says nothing.
-function harnessBadgeHtml(harnessId) {
-  const h = harnessById(harnessId);
-  if (!h) return '';
-  const icon = (h.icon || '').trim();
-  const glyph = icon && icon !== '◆' ? `<span class="harness-glyph">${esc(icon)}</span>` : '';
-  return `<span class="harness-badge" style="--harness-accent:${harnessSwatch(h.color)}" title="Harness: ${esc(h.name)}">`
-    + `${glyph}${esc(harnessTag(h.name))}</span>`;
 }
 
 // Money the harness reports for the task's session. Only rendered when the
@@ -1142,10 +1122,8 @@ function resultHarnessHtml(harnessId) {
   const title = esc(name).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   const swatch = TASK_COLORS.find(color => color.id === harness.color)?.swatch;
   const icon = (harness.icon || '').trim();
-  const custom = icon && icon !== '◆';
-  const glyph = custom ? `<span class="harness-glyph" aria-hidden="true">${esc(icon)}</span>` : '';
-  const dot = '<span class="harness-dot" aria-hidden="true"></span>';
-  return `<span class="harness-name${custom ? ' has-glyph' : ''}" style="--harness-accent:${swatch || 'var(--text-muted)'}" title="Harness: ${title}">${glyph}${dot}<span class="harness-name-text">${esc(name)}</span></span>`;
+  const marker = icon ? `<span class="harness-glyph" aria-hidden="true">${esc(icon)}</span>` : '<span class="harness-dot" aria-hidden="true"></span>';
+  return `<span class="harness-name" style="--harness-accent:${swatch || 'var(--text-muted)'}" title="Harness: ${title}">${marker}<span class="harness-name-text">${esc(name)}</span></span>`;
 }
 
 function messageCountHtml(count) {
@@ -2903,7 +2881,7 @@ function addHarnessForm() {
   document.getElementById('harness-modal-title').textContent = 'Add harness';
   document.getElementById('harness-delete-btn').style.display = 'none';
   document.getElementById('harness-name').value = '';
-  document.getElementById('harness-icon').value = '◆';
+  document.getElementById('harness-icon').value = '';
   document.getElementById('harness-command').value = '';
   document.getElementById('harness-args').value = '';
   document.getElementById('harness-sessions-dir').value = '';
@@ -2920,7 +2898,7 @@ function editHarness(id) {
   document.getElementById('harness-modal-title').textContent = 'Edit harness';
   document.getElementById('harness-delete-btn').style.display = '';
   document.getElementById('harness-name').value = h.name || '';
-  document.getElementById('harness-icon').value = h.icon || '◆';
+  document.getElementById('harness-icon').value = h.icon || '';
   document.getElementById('harness-command').value = h.command || '';
   document.getElementById('harness-args').value = (h.args || []).join(' ');
   document.getElementById('harness-sessions-dir').value = h.sessions_dir || '';
@@ -2939,7 +2917,7 @@ function saveHarness() {
   if (only && only.length === 0) {
     return flagInvalid(document.getElementById('harness-avail-projects'), 'Select at least one project, or choose "All projects".');
   }
-  const icon = document.getElementById('harness-icon').value.trim() || '◆';
+  const icon = document.getElementById('harness-icon').value.trim();
   const type = document.getElementById('harness-type').value;
   const argsRaw = document.getElementById('harness-args').value.trim();
   const args = argsRaw ? argsRaw.split(/\s+/) : [];

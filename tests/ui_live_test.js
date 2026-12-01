@@ -865,14 +865,38 @@ test('confirmed Settings deletions restore focus to the next Edit or section Add
   }
 });
 
-test('settings harness markers use dots or custom icons and selects omit default diamond', () => {
+test('settings and selectors use a dot for empty icons and preserve every chosen glyph', () => {
   const { context } = client();
-  context.h = { name: '<Pi>', icon: '◆', color: 'rose' };
+  context.h = { name: '<Pi>', icon: '', color: 'rose' };
   assert.match(vm.runInContext('harnessMarkerHtml(h)', context), /harness-dot/);
   assert.equal(vm.runInContext('harnessOptionLabel(h)', context), '&lt;Pi&gt;');
-  context.h.icon = '★';
-  assert.match(vm.runInContext('harnessMarkerHtml(h)', context), /harness-glyph/);
-  assert.equal(vm.runInContext('harnessOptionLabel(h)', context), '★ &lt;Pi&gt;');
+  for (const icon of ['◆', '✦', '★']) {
+    context.h.icon = icon;
+    assert.match(vm.runInContext('harnessMarkerHtml(h)', context), /harness-glyph.*aria-hidden="true"/);
+    assert.equal(vm.runInContext('harnessOptionLabel(h)', context), `${icon} &lt;Pi&gt;`);
+  }
+  const source = fs.readFileSync('src/hihive/static/app.js', 'utf8');
+  const html = fs.readFileSync('src/hihive/static/index.html', 'utf8');
+  assert.doesNotMatch(source, /<option[^\n]*style="color:\$\{harnessSwatch/);
+  assert.match(html, /<label for="harness-icon">Icon<\/label>/);
+  assert.doesNotMatch(source, /function harnessBadgeHtml/);
+});
+
+test('harness form defaults empty and saves a cleared icon', () => {
+  const { context, document } = client();
+  for (const name of ['renderHarnessTypeOptions', 'renderHarnessColorPicker', 'renderHarnessAvailability', 'openModal', 'closeModal', 'renderHarnessesList']) context[name] = () => {};
+  vm.runInContext('addHarnessForm()', context);
+  assert.equal(document.getElementById('harness-icon').value, '');
+  document.getElementById('harness-name').value = 'My harness';
+  document.getElementById('harness-command').value = 'pi';
+  document.getElementById('harness-type').value = 'pi';
+  vm.runInContext('saveHarness()', context);
+  assert.equal(vm.runInContext('harnessesLocal[0].icon', context), '');
+  vm.runInContext("harnessesLocal[0].icon='✦'; editHarness(harnessesLocal[0].id)", context);
+  assert.equal(document.getElementById('harness-icon').value, '✦');
+  document.getElementById('harness-icon').value = '';
+  vm.runInContext('saveHarness()', context);
+  assert.equal(vm.runInContext('harnessesLocal[0].icon', context), '');
 });
 
 test('Done failures show a dialog, including non-JSON and network errors', async () => {
@@ -1050,7 +1074,7 @@ test('responsive Results layout clamps widths and caps nested cards', () => {
   assert.match(css, /\.results-header-top, \.results-search-row, \.results-date-header\s*\{\s*max-width:\s*880px/);
   assert.match(css, /@container \(max-width: 460px\)/);
   assert.match(css, /\.result-card \.actions \.card-action\s*\{\s*display:\s*none/);
-  assert.match(css, /\.result-card \.harness-name-text, \.result-card \.harness-glyph\s*\{\s*display:\s*none/);
+  assert.match(css, /\.result-card \.harness-name-text\s*\{[^}]*clip:\s*rect\(0 0 0 0\)/);
   assert.match(css, /\.results-sort\s*\{[^}]*max-width:\s*140px;[^}]*text-overflow:\s*ellipsis/s);
   assert.match(html, /placeholder="Search…"/);
 });
@@ -1148,14 +1172,15 @@ test('result harness names are full, escaped, and use only configured colors or 
   assert.match(html, /title="Harness: Long &lt;name&gt; &quot;quoted&quot; and more"/);
   assert.match(html, /Long &lt;name&gt; "quoted" and more/);
   assert.match(html, /class="harness-name" style="--harness-accent:#f85149"/);
-  assert.match(html, /class="harness-dot"/);
-  assert.doesNotMatch(html, /harness-glyph|◆/);
+  assert.match(html, /class="harness-glyph"[^>]*>◆/);
+  assert.doesNotMatch(html, /harness-dot/);
   html = vm.runInContext("resultHarnessHtml('custom')", context);
-  assert.match(html, /class="harness-name has-glyph" style="--harness-accent:#f85149"[^>]*><span class="harness-glyph"[^>]*>★/);
-  assert.match(html, /harness-dot/);
+  assert.match(html, /class="harness-name" style="--harness-accent:#f85149"[^>]*><span class="harness-glyph"[^>]*>★/);
+  assert.doesNotMatch(html, /harness-dot/);
   const css = fs.readFileSync('src/hihive/static/style.css', 'utf8');
   assert.match(css, /\.harness-glyph\s*\{[^}]*color:\s*var\(--harness-accent/);
-  assert.match(css, /\.harness-name\.has-glyph \.harness-dot\s*\{\s*display:\s*none/);
+  assert.doesNotMatch(css, /\.result-card \.harness-glyph\s*\{\s*display:\s*none/);
+  assert.match(css, /\.result-card \.harness-name-text\s*\{[^}]*clip:\s*rect\(0 0 0 0\)/);
   assert.match(vm.runInContext("resultHarnessHtml('plain')", context), /harness-dot/);
   assert.equal(vm.runInContext("resultHarnessHtml('missing')", context), '');
 });

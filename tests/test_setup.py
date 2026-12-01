@@ -54,6 +54,7 @@ def test_fresh_config_adds_only_supported_detected_agents_and_prefers_claude(tmp
     assert [item["type"] for item in config["harnesses"]] == ["claude-code", "pi"]
     assert config["default_harness"] == "claude-code"
     assert config["harnesses"][0]["command"] == "claude"
+    assert [item['icon'] for item in config['harnesses']] == ['', '']
 
 
 @pytest.mark.parametrize("versions, expected_default", [({}, None), ({"pi": "0.87.1"}, "pi")])
@@ -127,6 +128,27 @@ def test_first_agent_added_to_existing_zero_agent_config_becomes_default(tmp_pat
 
     assert result["added"] == ["pi"]
     assert config["default_harness"] == "pi"
+
+
+def test_legacy_diamond_migrates_once_and_other_icons_are_preserved(tmp_path):
+    config = tmp_path / 'config.json'
+    config.write_text(json.dumps({'default_harness': 'pi', 'extra_field': 'keep', 'harnesses': [
+        {'id': 'pi', 'name': 'Pi', 'type': 'pi', 'command': 'pi', 'icon': '◆'},
+        {'id': 'claude', 'name': 'Claude', 'type': 'claude-code', 'command': 'claude', 'icon': '✦'},
+        {'id': 'other', 'name': 'Other', 'type': 'pi', 'command': 'other', 'icon': '★'},
+    ]}))
+    manager = PoolManager(config_file=config, persist_file=tmp_path / 'state.json')
+    assert [h['icon'] for h in manager.config()['harnesses']] == ['', '✦', '★']
+    migrated = json.loads(config.read_text())
+    assert migrated['harness_icon_migrated'] is True
+    assert migrated['extra_field'] == 'keep'
+    assert [h['icon'] for h in migrated['harnesses']] == ['', '✦', '★']
+    harnesses = manager.config()['harnesses']
+    harnesses[0]['icon'] = '◆'
+    manager.update_config({'harnesses': harnesses})
+    reloaded = PoolManager(config_file=config, persist_file=tmp_path / 'state.json')
+    assert reloaded.config()['harnesses'][0]['icon'] == '◆'
+    assert json.loads(config.read_text())['harnesses'][0]['icon'] == '◆'
 
 
 def test_settings_can_remove_last_coding_agent(tmp_path):
