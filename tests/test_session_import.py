@@ -74,15 +74,68 @@ def test_pi_rejects_bad_parent_and_mismatched_cwd(tmp_path, monkeypatch):
         session_import.read_pi(str(cwd), [], "id")
     header["cwd"] = str(tmp_path)
     save(file, [header])
-    with pytest.raises(HiveError, match="No session with this ID was found in this project\\."):
+    with pytest.raises(HiveError, match="not in this project's folder") as mismatch:
         session_import.read_pi(str(cwd), [], "id")
+    assert str(tmp_path) in str(mismatch.value)
+
+
+def test_pi_rejects_missing_cwd_even_when_project_is_process_cwd(tmp_path):
+    root = tmp_path / 'sessions'
+    path = root / 'timestamp_id.jsonl'
+    for value in (None, '', '  '):
+        save(path, [{'type': 'session', 'version': 3, 'id': 'id', 'cwd': value}])
+        with pytest.raises(HiveError, match='does not record a working directory'):
+            session_import.read_pi(os.getcwd(), ['--session-dir', str(root)], 'id')
+
+
+def test_pi_configured_sessions_root_search_and_errors(tmp_path):
+    cwd = tmp_path / 'project'
+    cwd.mkdir()
+    root = tmp_path / 'configured-sessions'
+    file = root / '--encoded-container-cwd--' / 'timestamp_id.jsonl'
+    header = {'type': 'session', 'version': 3, 'id': 'id', 'cwd': str(cwd)}
+    save(file, [header])
+    assert session_import.read_pi(str(cwd), [], 'id', sessions_dir=str(root))['source']['path'] == str(file)
+    explicit = tmp_path / 'explicit-sessions'
+    explicit_file = explicit / 'timestamp_id.jsonl'
+    save(explicit_file, [header])
+    assert session_import.read_pi(str(cwd), ['--session-dir', str(explicit)], 'id', sessions_dir=str(root))['source']['path'] == str(explicit_file)
+    with pytest.raises(HiveError) as missing:
+        session_import.read_pi(str(cwd), [], 'unknown', sessions_dir=str(root))
+    assert str(root) in str(missing.value)
+    assert 'No session with this ID' in str(missing.value)
+    header['cwd'] = '/different/container/directory'
+    save(file, [header])
+    with pytest.raises(HiveError, match="not in this project's folder") as mismatch:
+        session_import.read_pi(str(cwd), [], 'id', sessions_dir=str(root))
+    assert '/different/container/directory' in str(mismatch.value)
+    with pytest.raises(HiveError) as unavailable:
+        session_import.read_pi(str(cwd), [], 'id', sessions_dir=str(root / 'missing'))
+    assert str(root / 'missing') in str(unavailable.value)
+    assert "Check the harness's Sessions folder" in str(unavailable.value)
+    file.write_text('{bad json}\n')
+    with pytest.raises(HiveError, match='This session file is damaged, so Hive cannot read it'):
+        session_import.read_pi(str(cwd), [], 'id', sessions_dir=str(root))
+    save(file, [dict(header, cwd=str(cwd))])
+    with file.open('a') as stream:
+        stream.write('{bad json}\n')
+    with pytest.raises(HiveError, match='This session file is damaged, so Hive cannot read it'):
+        session_import.read_pi(str(cwd), [], 'id', sessions_dir=str(root))
+
+
+@pytest.mark.parametrize('kind,command,expected', [
+    ('pi', '/bin/sh', True), ('claude-code', 'custom-claude-wrapper', True),
+    ('pi', 'missing-command', True), ('unknown', 'pi', False),
+])
+def test_import_eligibility_depends_only_on_harness_type(kind, command, expected):
+    assert session_import.native_harness({'type': kind, 'command': command}) is expected
 
 
 def test_native_executable_rejects_symlink_swap_during_validation(tmp_path, monkeypatch):
     first = tmp_path / "first"
     second = tmp_path / "second"
-    first.write_bytes(b"\\x7fELFfirst")
-    second.write_bytes(b"\\x7fELFsecond")
+    first.write_bytes(b"\x7fELFfirst")
+    second.write_bytes(b"\x7fELFsecond")
     first.chmod(0o755)
     second.chmod(0o755)
     command = tmp_path / "claude"
@@ -91,7 +144,7 @@ def test_native_executable_rejects_symlink_swap_during_validation(tmp_path, monk
     real_read = os.read
     def swap(fd, count):
         data = real_read(fd, count)
-        if data == b"\\x7fELF":
+        if data == b"\x7fELF":
             command.unlink()
             command.symlink_to(second)
         return data

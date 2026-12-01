@@ -265,18 +265,22 @@ class PoolManager:
     def preview_session_import(self, project_id, harness_id, session_id):
         with self._lock:
             project, harness = self._import_snapshot(project_id, harness_id, session_id)
+        if not session_import.native_harness(harness):
+            raise HiveError("This harness type does not support session import")
         executable = session_import.native_executable(harness)
-        if not executable:
-            raise HiveError("Session import requires a supported native local harness")
         cwd = os.path.realpath(os.path.expanduser(project["work_dir"]))
         if not os.path.isdir(cwd):
             raise HiveError("Project working directory is unavailable")
         args = list(harness.get("args") or [])
-        result = (session_import.read_pi(cwd, args, session_id) if harness["type"] == "pi"
-                  else session_import.read_claude(cwd, session_id))
-        result["source"].update(executable)
+        sessions_dir = harness.get("sessions_dir")
+        if harness["type"] == "pi":
+            result = (session_import.read_pi(cwd, args, session_id, sessions_dir=sessions_dir)
+                      if sessions_dir else session_import.read_pi(cwd, args, session_id))
+        else:
+            result = session_import.read_claude(cwd, session_id)
+        result["source"].update(executable or {})
         result["source"].update(cwd=cwd, harness_id=harness_id,
-                                command=harness["command"], args=args, kind=harness["type"])
+                                command=harness["command"], args=args, kind=harness["type"], sessions_dir=sessions_dir)
         with self._lock:
             if self._import_snapshot(project_id, harness_id, session_id) != (project, harness):
                 raise HiveError("Project or harness changed; preview again")
@@ -292,7 +296,8 @@ class PoolManager:
             source = preview["source"]
             if (os.path.realpath(os.path.expanduser(project["work_dir"])) != source["cwd"]
                     or harness.get("command") != source["command"] or harness.get("type") != source["kind"]
-                    or list(harness.get("args") or []) != source["args"]):
+                    or list(harness.get("args") or []) != source["args"]
+                    or harness.get("sessions_dir") != source.get("sessions_dir")):
                 raise HiveError("Project or harness changed; preview again")
             if (not isinstance(preview_token, str) or not hmac.compare_digest(preview_token, preview["preview_token"])
                     or not session_import.source_identity_matches(source)
@@ -334,18 +339,21 @@ class PoolManager:
         harness = snapshot["harness"]
         cwd = snapshot["cwd"]
         args = list(harness.get("args") or [])
+        if not session_import.native_harness(harness):
+            raise HiveError("This harness type does not support session import")
         executable = session_import.native_executable(harness)
-        if not executable:
-            raise HiveError("Session import requires a supported native local harness")
         try:
             _, current = session_import._read(source["path"])
         except HiveError:
             if snapshot["interrupted"]:
                 raise HiveError("This session changed while Hive was interrupted, so Hive will not continue it. Check the session, then delete this task and import it again.") from None
             raise
-        current.update(executable)
+        if "executable" in source:
+            current.update(executable or {})
         current.update(cwd=cwd, harness_id=snapshot["harness_id"], command=harness["command"], args=args,
                        kind=harness["type"])
+        if "sessions_dir" in source:
+            current["sessions_dir"] = harness.get("sessions_dir")
         if current != source:
             if snapshot["interrupted"]:
                 raise HiveError("This session changed while Hive was interrupted, so Hive will not continue it. Check the session, then delete this task and import it again.")
@@ -1486,7 +1494,7 @@ class PoolManager:
             # Every start of an agent passes here (first run, retry, continue, follow-up, review),
             # so this one check keeps a project on its own harnesses.
             self._require_available(harness, self._projects[task["project_id"]])
-            command = task["imported_source"]["executable"] if task.get("imported_source") else harness["command"]
+            command = (task.get("imported_source") or {}).get("executable", harness["command"])
             protocol = protocol_for(harness["type"])
             if task.get("imported_source") and harness["type"] == "pi":
                 protocol.resume_path = task["imported_source"]["path"]

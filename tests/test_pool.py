@@ -271,6 +271,67 @@ def test_imported_followup_and_fork_resume_and_refuse_changed_source(test_dir, m
         fixture.pool.stop()
 
 
+@pytest.mark.parametrize('scenario', ['unpinnable-wrapper', 'installed-later', 'missing', 'wrapper-fails'])
+def test_unpinned_import_launches_configured_command_and_fork(test_dir, monkeypatch, scenario):
+    from hihive import session_import
+    fixture = Pool(test_dir)
+    try:
+        fixture.settle()
+        pool = fixture.pool
+        wrapper = fixture.path('configured-wrapper')
+        def make_wrapper(body):
+            with open(wrapper, 'w') as file:
+                file.write('#!/bin/sh\n' + body + '\n')
+            os.chmod(wrapper, 0o755)
+        if scenario == 'unpinnable-wrapper':
+            make_wrapper(f'exec "{sys.executable}" "$@"')
+        elif scenario == 'wrapper-fails':
+            make_wrapper('exit 42')
+        pool._harnesses[0]['command'] = wrapper
+        real_identity = session_import.native_executable
+        if scenario == 'unpinnable-wrapper' or scenario == 'wrapper-fails':
+            monkeypatch.setattr(session_import, 'native_executable', lambda harness: None)
+        source = fixture.path('import-unpinned.jsonl')
+        with open(source, 'w') as file:
+            file.write('{"type":"session","id":"import-id"}\n')
+        monkeypatch.setattr(session_import, 'read_pi', lambda cwd, args, sid: {
+            'session_id': sid, 'prompt': 'original', 'answer': '', 'message_count': None,
+            'last_activity': None, 'source': session_import._read(source)[1]})
+        project = next(iter(pool._projects))
+        token = pool.preview_session_import(project, 'pi', 'import-id')['preview_token']
+        imported = pool.import_session(project, 'pi', 'import-id', preview_token=token)
+        assert 'executable' not in pool._tasks[imported]['imported_source']
+        pool._harnesses[0]['sessions_dir'] = fixture.path('different-sessions')
+        with pytest.raises(HiveError, match='harness changed'):
+            pool._verify_import_source(pool._tasks[imported])
+        pool._harnesses[0]['sessions_dir'] = None
+        if scenario == 'installed-later':
+            make_wrapper(f'exec "{sys.executable}" "$@"')
+            assert real_identity(pool._harnesses[0]) is not None
+        pool.send_chat(imported, 'follow-up', imported_session_confirmed=True)
+        if scenario in ('missing', 'wrapper-fails'):
+            fixture.wait(lambda: pool.task_detail(imported)['status'] == 'failed')
+            detail = pool.task_detail(imported)
+            assert 'executable' not in (detail.get('failure_details') or '')
+            if scenario == 'missing':
+                assert 'No such file' in detail['failure_details']
+            else:
+                assert '42' in detail['failure_details']
+        else:
+            wait_until(lambda: pool.task_detail(imported)['status'] == 'completed', 10,
+                       describe=lambda: repr(pool.task_detail(imported)))
+            fixture.wait(lambda: pool.task_detail(imported)['runner_state'] == 'exited'
+                         and not pool._tasks[imported].get('import_refresh_needed')
+                         and not pool._tasks[imported].get('import_refresh_pending'))
+            child = pool.fork_task(imported, 'fork prompt')
+            fixture.wait(lambda: pool.task_detail(child)['status'] == 'completed')
+            inputs = fixture.inputs()
+            assert any(entry.get('message') == 'follow-up' for entry in inputs)
+            assert any(entry.get('message') == 'fork prompt' for entry in inputs)
+    finally:
+        fixture.pool.stop()
+
+
 def test_imported_refresh_failure_quarantines_without_blessing_source(test_dir, monkeypatch, mock_native):
     import threading
     from hihive import session_import

@@ -86,7 +86,8 @@ A command that runs longer than 60 seconds is left running and counts as started
 
 ## Import a session
 
-In Add task, choose **Import a session**, select a native Pi or Claude Code harness, and enter the exact session ID.
+In Add task, choose **Import a session**, select a Pi or Claude Code harness, and enter the exact session ID.
+Harnesses that use shell wrappers are supported when Hive can read their session files.
 Review the preview and label before importing.
 The imported task appears in Results, and you can send follow-ups or fork it.
 Close the session in other terminals before sending a follow-up.

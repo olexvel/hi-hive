@@ -19,8 +19,7 @@ CLAUDE_ID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-
 
 
 def native_executable(harness):
-    """Return the identity of the exact verified local executable, or None."""
-    kind = harness.get("type")
+    """Return a safely resolved executable identity, if available."""
     command = str(harness.get("command") or "")
     resolved = shutil.which(command)
     if not resolved:
@@ -34,7 +33,7 @@ def native_executable(harness):
                 info = os.fstat(fd)
                 if not stat.S_ISREG(info.st_mode) or info.st_uid not in (0, os.getuid()) or info.st_mode & 0o022:
                     return None
-                magic = os.read(fd, 4)
+                os.read(fd, 4)
                 after = os.fstat(fd)
                 current = os.stat(Path(path).name, dir_fd=directory, follow_symlinks=False)
                 identity = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
@@ -47,22 +46,7 @@ def native_executable(harness):
             os.close(directory)
     except (HiveError, OSError):
         return None
-    valid = False
-    if kind == "pi" and "/node_modules/" in path:
-        for directory in Path(path).parents:
-            if directory.name == "pi-coding-agent":
-                try:
-                    package = json.loads(_safe_bytes(directory / "package.json", 1024 * 1024, allow_root=True)[0])
-                    executable = package.get("bin", {}).get("pi")
-                    valid = (package.get("name") in ("@earendil-works/pi-coding-agent", "@mariozechner/pi-coding-agent")
-                             and isinstance(executable, str) and os.path.realpath(directory / executable) == path)
-                except (HiveError, OSError, ValueError, AttributeError):
-                    pass
-                break
-    elif kind == "claude-code":
-        valid = os.path.basename(command) == "claude" and magic in (
-            b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xca\xfe\xba\xbe")
-    if not valid or shutil.which(command) != resolved or os.path.realpath(resolved) != path:
+    if shutil.which(command) != resolved or os.path.realpath(resolved) != path:
         return None
     return {"executable": path, "executable_device": info.st_dev, "executable_inode": info.st_ino,
             "executable_size": info.st_size, "executable_mtime_ns": info.st_mtime_ns,
@@ -70,7 +54,7 @@ def native_executable(harness):
 
 
 def native_harness(harness):
-    return native_executable(harness) is not None
+    return harness.get("type") in ("pi", "claude-code")
 
 
 def _directory(path):
@@ -144,11 +128,15 @@ def _header(path):
                 os.close(fd)
         finally:
             os.close(directory)
-    except (OSError, ValueError):
+    except (ValueError, UnicodeError):
+        raise HiveError("This session file is damaged, so Hive cannot read it.") from None
+    except OSError:
         raise HiveError("Session header is unavailable or unsafe") from None
 
 
 def executable_identity_matches(source):
+    if "executable" not in source:
+        return True
     path = source["executable"]
     try:
         directory = _directory(Path(path).parent)
@@ -228,7 +216,7 @@ def _read(path):
     try:
         entries = [json.loads(line) for line in lines if line.strip()]
     except (ValueError, UnicodeError):
-        raise HiveError("Session file has invalid JSON") from None
+        raise HiveError("This session file is damaged, so Hive cannot read it.") from None
     if any(not isinstance(entry, dict) for entry in entries):
         raise HiveError("Session file has invalid entries")
     return entries, {"path": str(path), "device": before.st_dev, "inode": before.st_ino,
@@ -295,7 +283,30 @@ def _pi_dir(cwd, args):
     return Path(os.path.expanduser(value)) if os.path.isabs(os.path.expanduser(value)) else Path(cwd) / value
 
 
-def read_pi(cwd, args, session_id):
+def _pi_candidates(directory, recursive):
+    pending = [Path(directory)]
+    budget = [MAX_DISCOVERY_ENTRIES]
+    while pending:
+        folder = pending.pop()
+        for name in _entries(folder, budget=budget):
+            path = folder / name
+            if name.endswith('.jsonl'):
+                yield path
+            elif recursive:
+                fd = _directory(folder)
+                try:
+                    info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    raise HiveError("Session directory is unavailable or unsafe") from None
+                finally:
+                    os.close(fd)
+                if stat.S_ISDIR(info.st_mode):
+                    pending.append(path)
+
+
+def read_pi(cwd, args, session_id, sessions_dir=None):
     if args.count("--session-dir") > 1:
         raise HiveError("Pi harness has ambiguous session directories")
     if any(arg in ("--no-session", "--continue", "--resume", "--session", "--fork", "--session-id")
@@ -303,24 +314,45 @@ def read_pi(cwd, args, session_id):
         raise HiveError("Pi harness arguments do not support session import")
     if not isinstance(session_id, str) or not SESSION_ID.fullmatch(session_id):
         raise HiveError("This is not a valid Pi session ID.")
-    directory = _pi_dir(cwd, args)
-    candidates = (directory / name for name in _entries(directory) if name.endswith(".jsonl"))
+    recursive = bool(sessions_dir) and '--session-dir' not in args
+    directory = Path(os.path.expanduser(sessions_dir)) if recursive else _pi_dir(cwd, args)
+    if recursive and not directory.is_absolute():
+        directory = Path(cwd) / directory
     matches = []
-    for path in candidates:
-        try:
-            header = _header(path)
-        except HiveError:
-            continue
-        if not isinstance(header, dict) or header.get("type") != "session" or header.get("id") != session_id:
-            continue
-        entries, identity = _read(path)
-        if not entries or entries[0] != header:
-            raise HiveError("Session changed while reading; try again")
-        if os.path.realpath(str(header.get("cwd") or "")) != os.path.realpath(cwd):
-            continue
-        matches.append((entries, identity))
+    recorded_folder = None
+    try:
+        for path in _pi_candidates(directory, recursive):
+            try:
+                header = _header(path)
+            except HiveError as error:
+                if path.name.endswith(f'_{session_id}.jsonl') and 'damaged' in str(error):
+                    raise
+                continue
+            if not isinstance(header, dict) or header.get("type") != "session" or header.get("id") != session_id:
+                continue
+            entries, identity = _read(path)
+            if not entries or entries[0] != header:
+                raise HiveError("Session changed while reading; try again")
+            recorded = header.get("cwd")
+            if not isinstance(recorded, str) or not recorded.strip():
+                recorded_folder = ""
+                continue
+            if os.path.realpath(recorded) != os.path.realpath(cwd):
+                recorded_folder = recorded
+                continue
+            matches.append((entries, identity))
+    except HiveError as error:
+        if str(error) == "Session directory is unavailable or unsafe":
+            if recursive:
+                raise HiveError(f"Hive cannot open the sessions folder {directory}. Check the harness's Sessions folder.") from None
+            raise HiveError(f"Session directory is unavailable or unsafe: {directory}") from None
+        raise
     if not matches:
-        raise HiveError("No session with this ID was found in this project.")
+        if recorded_folder is not None:
+            if recorded_folder:
+                raise HiveError(f"This session was recorded in {recorded_folder}, not in this project's folder.")
+            raise HiveError("This session does not record a working directory, so Hive cannot match it to this project.")
+        raise HiveError(f"No session with this ID was found in {directory}.")
     if len(matches) > 1:
         raise HiveError("Session is ambiguous")
     entries, identity = matches[0]
@@ -376,8 +408,10 @@ def read_claude(cwd, session_id):
             continue
     if len(matches) > 1:
         raise HiveError("Session is ambiguous")
-    if not matches or matches[0] != directory:
-        raise HiveError("No session with this ID was found in this project.")
+    if not matches:
+        raise HiveError(f"No session with this ID was found in {root}.")
+    if matches[0] != directory:
+        raise HiveError("This session belongs to a different working directory than this project.")
     entries, identity = _read(path)
     cwds = [e.get("cwd") for e in entries if isinstance(e.get("cwd"), str)]
     if not cwds or any(os.path.realpath(value) != canonical for value in cwds):
