@@ -128,7 +128,9 @@ def _header(path):
                 os.close(fd)
         finally:
             os.close(directory)
-    except (OSError, ValueError):
+    except (ValueError, UnicodeError):
+        raise HiveError("This session file is damaged, so Hive cannot read it.") from None
+    except OSError:
         raise HiveError("Session header is unavailable or unsafe") from None
 
 
@@ -214,7 +216,7 @@ def _read(path):
     try:
         entries = [json.loads(line) for line in lines if line.strip()]
     except (ValueError, UnicodeError):
-        raise HiveError("Session file has invalid JSON") from None
+        raise HiveError("This session file is damaged, so Hive cannot read it.") from None
     if any(not isinstance(entry, dict) for entry in entries):
         raise HiveError("Session file has invalid entries")
     return entries, {"path": str(path), "device": before.st_dev, "inode": before.st_ino,
@@ -281,7 +283,30 @@ def _pi_dir(cwd, args):
     return Path(os.path.expanduser(value)) if os.path.isabs(os.path.expanduser(value)) else Path(cwd) / value
 
 
-def read_pi(cwd, args, session_id):
+def _pi_candidates(directory, recursive):
+    pending = [Path(directory)]
+    budget = [MAX_DISCOVERY_ENTRIES]
+    while pending:
+        folder = pending.pop()
+        for name in _entries(folder, budget=budget):
+            path = folder / name
+            if name.endswith('.jsonl'):
+                yield path
+            elif recursive:
+                fd = _directory(folder)
+                try:
+                    info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    raise HiveError("Session directory is unavailable or unsafe") from None
+                finally:
+                    os.close(fd)
+                if stat.S_ISDIR(info.st_mode):
+                    pending.append(path)
+
+
+def read_pi(cwd, args, session_id, sessions_dir=None):
     if args.count("--session-dir") > 1:
         raise HiveError("Pi harness has ambiguous session directories")
     if any(arg in ("--no-session", "--continue", "--resume", "--session", "--fork", "--session-id")
@@ -289,24 +314,37 @@ def read_pi(cwd, args, session_id):
         raise HiveError("Pi harness arguments do not support session import")
     if not isinstance(session_id, str) or not SESSION_ID.fullmatch(session_id):
         raise HiveError("This is not a valid Pi session ID.")
-    directory = _pi_dir(cwd, args)
-    candidates = (directory / name for name in _entries(directory) if name.endswith(".jsonl"))
+    recursive = bool(sessions_dir) and '--session-dir' not in args
+    directory = Path(os.path.expanduser(sessions_dir)) if recursive else _pi_dir(cwd, args)
+    if recursive and not directory.is_absolute():
+        directory = Path(cwd) / directory
     matches = []
-    for path in candidates:
-        try:
-            header = _header(path)
-        except HiveError:
-            continue
-        if not isinstance(header, dict) or header.get("type") != "session" or header.get("id") != session_id:
-            continue
-        entries, identity = _read(path)
-        if not entries or entries[0] != header:
-            raise HiveError("Session changed while reading; try again")
-        if os.path.realpath(str(header.get("cwd") or "")) != os.path.realpath(cwd):
-            continue
-        matches.append((entries, identity))
+    cwd_mismatch = False
+    try:
+        for path in _pi_candidates(directory, recursive):
+            try:
+                header = _header(path)
+            except HiveError as error:
+                if path.name.endswith(f'_{session_id}.jsonl') and 'damaged' in str(error):
+                    raise
+                continue
+            if not isinstance(header, dict) or header.get("type") != "session" or header.get("id") != session_id:
+                continue
+            entries, identity = _read(path)
+            if not entries or entries[0] != header:
+                raise HiveError("Session changed while reading; try again")
+            if os.path.realpath(str(header.get("cwd") or "")) != os.path.realpath(cwd):
+                cwd_mismatch = True
+                continue
+            matches.append((entries, identity))
+    except HiveError as error:
+        if str(error) == "Session directory is unavailable or unsafe":
+            raise HiveError(f"Session directory is unavailable or unsafe: {directory}") from None
+        raise
     if not matches:
-        raise HiveError("No session with this ID was found in this project.")
+        if cwd_mismatch:
+            raise HiveError("This session belongs to a different working directory than this project.")
+        raise HiveError(f"No session with this ID was found in {directory}.")
     if len(matches) > 1:
         raise HiveError("Session is ambiguous")
     entries, identity = matches[0]
@@ -362,8 +400,10 @@ def read_claude(cwd, session_id):
             continue
     if len(matches) > 1:
         raise HiveError("Session is ambiguous")
-    if not matches or matches[0] != directory:
-        raise HiveError("No session with this ID was found in this project.")
+    if not matches:
+        raise HiveError(f"No session with this ID was found in {root}.")
+    if matches[0] != directory:
+        raise HiveError("This session belongs to a different working directory than this project.")
     entries, identity = _read(path)
     cwds = [e.get("cwd") for e in entries if isinstance(e.get("cwd"), str)]
     if not cwds or any(os.path.realpath(value) != canonical for value in cwds):

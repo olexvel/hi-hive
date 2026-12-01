@@ -20,6 +20,8 @@ Rerun the installer after installing Claude Code or Pi, or add a harness manuall
 Hive can import a local Pi or Claude Code session that belongs to the project working directory.
 Import requires a Pi or Claude Code harness and the full session ID.
 Shell wrappers are allowed, but Hive must be able to find and read the session files.
+For Pi, set the harness's Sessions Directory to the sessions root if the wrapper uses a different location.
+The session's recorded working directory must match the project working directory.
 Hive may leave the initial prompt or answer empty when it cannot identify them safely.
 Follow-ups continue the original harness session, so do not use the same session in another process at the same time.
 Hive checks file ownership and permissions, but does not verify access control lists or protect against another process running as the same user.

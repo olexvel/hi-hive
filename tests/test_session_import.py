@@ -74,8 +74,34 @@ def test_pi_rejects_bad_parent_and_mismatched_cwd(tmp_path, monkeypatch):
         session_import.read_pi(str(cwd), [], "id")
     header["cwd"] = str(tmp_path)
     save(file, [header])
-    with pytest.raises(HiveError, match="No session with this ID was found in this project\\."):
+    with pytest.raises(HiveError, match="different working directory"):
         session_import.read_pi(str(cwd), [], "id")
+
+
+def test_pi_configured_sessions_root_search_and_errors(tmp_path):
+    cwd = tmp_path / 'project'
+    cwd.mkdir()
+    root = tmp_path / 'configured-sessions'
+    file = root / '--encoded-container-cwd--' / 'timestamp_id.jsonl'
+    header = {'type': 'session', 'version': 3, 'id': 'id', 'cwd': str(cwd)}
+    save(file, [header])
+    assert session_import.read_pi(str(cwd), [], 'id', sessions_dir=str(root))['source']['path'] == str(file)
+    with pytest.raises(HiveError) as missing:
+        session_import.read_pi(str(cwd), [], 'unknown', sessions_dir=str(root))
+    assert str(root) in str(missing.value)
+    assert 'No session with this ID' in str(missing.value)
+    header['cwd'] = '/different/container/directory'
+    save(file, [header])
+    with pytest.raises(HiveError, match='different working directory'):
+        session_import.read_pi(str(cwd), [], 'id', sessions_dir=str(root))
+    file.write_text('{bad json}\n')
+    with pytest.raises(HiveError, match='This session file is damaged, so Hive cannot read it'):
+        session_import.read_pi(str(cwd), [], 'id', sessions_dir=str(root))
+    save(file, [dict(header, cwd=str(cwd))])
+    with file.open('a') as stream:
+        stream.write('{bad json}\n')
+    with pytest.raises(HiveError, match='This session file is damaged, so Hive cannot read it'):
+        session_import.read_pi(str(cwd), [], 'id', sessions_dir=str(root))
 
 
 @pytest.mark.parametrize('kind,command,expected', [

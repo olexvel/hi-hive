@@ -301,6 +301,10 @@ def test_unpinned_import_launches_configured_command_and_fork(test_dir, monkeypa
         token = pool.preview_session_import(project, 'pi', 'import-id')['preview_token']
         imported = pool.import_session(project, 'pi', 'import-id', preview_token=token)
         assert 'executable' not in pool._tasks[imported]['imported_source']
+        pool._harnesses[0]['sessions_dir'] = fixture.path('different-sessions')
+        with pytest.raises(HiveError, match='harness changed'):
+            pool._verify_import_source(pool._tasks[imported])
+        pool._harnesses[0]['sessions_dir'] = None
         if scenario == 'installed-later':
             make_wrapper(f'exec "{sys.executable}" "$@"')
             assert real_identity(pool._harnesses[0]) is not None

@@ -86,13 +86,15 @@ def test_session_import_shell_wrapper_reaches_real_pi_parser(api, test_dir):
     os.chmod(wrapper, 0o755)
     directory = os.path.join(test_dir, "sessions")
     os.mkdir(directory)
-    path = os.path.join(directory, "timestamp_session-id.jsonl")
+    nested = os.path.join(directory, '--container-cwd--')
+    os.mkdir(nested)
+    path = os.path.join(nested, "timestamp_session-id.jsonl")
     with open(path, "w") as file:
         file.write(json.dumps({"type": "session", "version": 3, "id": "session-id", "cwd": test_dir}) + "\n")
         file.write(json.dumps({"type": "message", "id": "a", "parentId": None,
                                "message": {"role": "user", "content": "question"}}) + "\n")
     harness = api.pool._harnesses[0]
-    harness.update(command=wrapper, args=["--session-dir", directory, "--model", "example"])
+    harness.update(command=wrapper, sessions_dir=directory, args=["--model", "example"])
     assert api.client.get('/api/config').json()['harnesses'][0]['session_import_supported'] is True
     body = {"project_id": api.task["project_id"], "harness_id": "pi", "session_id": "session-id"}
     response = api.client.post('/api/session-import/preview', json=body, headers=TRUSTED)
@@ -108,7 +110,7 @@ def test_session_import_shell_wrapper_reaches_real_pi_parser(api, test_dir):
     assert api.client.get('/api/config').json()['harnesses'][0]['session_import_supported'] is True
     response = api.client.post('/api/session-import/preview', json=body, headers=TRUSTED)
     assert response.status_code == 200
-    harness['args'] = ['--session-dir', os.path.join(test_dir, 'missing')]
+    harness['sessions_dir'] = os.path.join(test_dir, 'missing')
     response = api.client.post('/api/session-import/preview', json=body, headers=TRUSTED)
     assert response.status_code == 400
     assert 'Session directory is unavailable or unsafe' in response.json()['error']
