@@ -1129,18 +1129,23 @@ test('compaction has a transient visible activity badge', () => {
 test('result harness names are full, escaped, and use only configured colors or icons', () => {
   const { context } = client();
   context.harnesses = [
-    { id: 'h', name: 'Long <name> "quoted" and more', color: 'rose' },
-    { id: 'custom', name: 'Custom', icon: '★' },
+    { id: 'h', name: 'Long <name> "quoted" and more', color: 'rose', icon: '◆' },
+    { id: 'custom', name: 'Custom', icon: '★', color: 'rose' },
     { id: 'plain', name: 'No color' }
   ];
   vm.runInContext('configCache.harnesses = harnesses', context);
   let html = vm.runInContext("resultHarnessHtml('h')", context);
   assert.match(html, /title="Harness: Long &lt;name&gt; &quot;quoted&quot; and more"/);
   assert.match(html, /Long &lt;name&gt; "quoted" and more/);
-  assert.match(html, /class="harness-dot" style="--harness-accent:#f85149"/);
+  assert.match(html, /class="harness-name" style="--harness-accent:#f85149"/);
+  assert.match(html, /class="harness-dot"/);
+  assert.doesNotMatch(html, /harness-glyph|◆/);
   html = vm.runInContext("resultHarnessHtml('custom')", context);
-  assert.match(html, /class="harness-glyph"[^>]*>★/);
+  assert.match(html, /class="harness-name has-glyph" style="--harness-accent:#f85149"[^>]*><span class="harness-glyph"[^>]*>★/);
   assert.match(html, /harness-dot/);
+  const css = fs.readFileSync('src/hihive/static/style.css', 'utf8');
+  assert.match(css, /\.harness-glyph\s*\{[^}]*color:\s*var\(--harness-accent/);
+  assert.match(css, /\.harness-name\.has-glyph \.harness-dot\s*\{\s*display:\s*none/);
   assert.match(vm.runInContext("resultHarnessHtml('plain')", context), /harness-dot/);
   assert.equal(vm.runInContext("resultHarnessHtml('missing')", context), '');
 });
