@@ -74,8 +74,9 @@ def test_pi_rejects_bad_parent_and_mismatched_cwd(tmp_path, monkeypatch):
         session_import.read_pi(str(cwd), [], "id")
     header["cwd"] = str(tmp_path)
     save(file, [header])
-    with pytest.raises(HiveError, match="different working directory"):
+    with pytest.raises(HiveError, match="not in this project's folder") as mismatch:
         session_import.read_pi(str(cwd), [], "id")
+    assert str(tmp_path) in str(mismatch.value)
 
 
 def test_pi_configured_sessions_root_search_and_errors(tmp_path):
@@ -96,8 +97,13 @@ def test_pi_configured_sessions_root_search_and_errors(tmp_path):
     assert 'No session with this ID' in str(missing.value)
     header['cwd'] = '/different/container/directory'
     save(file, [header])
-    with pytest.raises(HiveError, match='different working directory'):
+    with pytest.raises(HiveError, match="not in this project's folder") as mismatch:
         session_import.read_pi(str(cwd), [], 'id', sessions_dir=str(root))
+    assert '/different/container/directory' in str(mismatch.value)
+    with pytest.raises(HiveError) as unavailable:
+        session_import.read_pi(str(cwd), [], 'id', sessions_dir=str(root / 'missing'))
+    assert str(root / 'missing') in str(unavailable.value)
+    assert "Check the harness's Sessions folder" in str(unavailable.value)
     file.write_text('{bad json}\n')
     with pytest.raises(HiveError, match='This session file is damaged, so Hive cannot read it'):
         session_import.read_pi(str(cwd), [], 'id', sessions_dir=str(root))

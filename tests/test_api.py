@@ -113,7 +113,8 @@ def test_session_import_shell_wrapper_reaches_real_pi_parser(api, test_dir):
     harness['sessions_dir'] = os.path.join(test_dir, 'missing')
     response = api.client.post('/api/session-import/preview', json=body, headers=TRUSTED)
     assert response.status_code == 400
-    assert 'Session directory is unavailable or unsafe' in response.json()['error']
+    assert "Check the harness's Sessions folder" in response.json()['error']
+    assert harness['sessions_dir'] in response.json()['error']
 
 
 def test_done_is_independent_of_execution_status_and_unmarking_succeeds(api):

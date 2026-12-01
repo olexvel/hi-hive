@@ -319,7 +319,7 @@ def read_pi(cwd, args, session_id, sessions_dir=None):
     if recursive and not directory.is_absolute():
         directory = Path(cwd) / directory
     matches = []
-    cwd_mismatch = False
+    recorded_folder = None
     try:
         for path in _pi_candidates(directory, recursive):
             try:
@@ -334,16 +334,20 @@ def read_pi(cwd, args, session_id, sessions_dir=None):
             if not entries or entries[0] != header:
                 raise HiveError("Session changed while reading; try again")
             if os.path.realpath(str(header.get("cwd") or "")) != os.path.realpath(cwd):
-                cwd_mismatch = True
+                recorded_folder = str(header.get("cwd") or "")
                 continue
             matches.append((entries, identity))
     except HiveError as error:
         if str(error) == "Session directory is unavailable or unsafe":
+            if recursive:
+                raise HiveError(f"Hive cannot open the sessions folder {directory}. Check the harness's Sessions folder.") from None
             raise HiveError(f"Session directory is unavailable or unsafe: {directory}") from None
         raise
     if not matches:
-        if cwd_mismatch:
-            raise HiveError("This session belongs to a different working directory than this project.")
+        if recorded_folder is not None:
+            if recorded_folder:
+                raise HiveError(f"This session was recorded in {recorded_folder}, not in this project's folder.")
+            raise HiveError("This session does not record a working directory, so Hive cannot match it to this project.")
         raise HiveError(f"No session with this ID was found in {directory}.")
     if len(matches) > 1:
         raise HiveError("Session is ambiguous")
