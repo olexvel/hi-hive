@@ -1148,6 +1148,15 @@ class PoolManager:
         except (OSError, ValueError) as error:
             print(f"[config] load error: {error}", file=sys.stderr)
             return
+        if not raw.get("harness_icon_migrated"):
+            for harness in raw.get("harnesses", []):
+                if isinstance(harness, dict) and harness.get("icon") == "◆":
+                    harness["icon"] = ""
+            raw["harness_icon_migrated"] = True
+            try:
+                _write_json_atomic(self.config_file, raw)
+            except OSError as error:
+                print(f"[config] icon migration save error: {error}", file=sys.stderr)
         for key in ("max_parallel", "work_dir", "session_viewer_url", "allowed_hosts", "default_harness",
                     "output_actions"):
             if _given(raw, key):
@@ -1167,6 +1176,7 @@ class PoolManager:
             "allowed_hosts": self._allowed_hosts,
             "prevent_sleep_when_running": self._prevent_sleep_when_running,
             "show_task_cost": self._show_task_cost,
+            "harness_icon_migrated": True,
             "harnesses": self._harnesses,
             "default_harness": self._default_harness,
             "output_actions": self._output_actions,

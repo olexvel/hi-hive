@@ -14,11 +14,11 @@ from .shell_env import read_login_shell_env
 AGENTS = {
     "claude-code": {
         "name": "Claude Code", "command": "claude", "minimum": (2, 1, 283),
-        "icon": "◆", "color": "slate", "args": ["--dangerously-skip-permissions"],
+        "icon": "", "color": "slate", "args": ["--dangerously-skip-permissions"],
     },
     "pi": {
         "name": "Pi", "command": "pi", "minimum": (0, 87, 1),
-        "icon": "✦", "color": "purple", "args": [],
+        "icon": "", "color": "purple", "args": [],
     },
 }
 

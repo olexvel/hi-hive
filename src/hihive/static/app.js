@@ -23,13 +23,13 @@ function colorDot(colorId) {
 
 function harnessMarkerHtml(harness) {
   const icon = (harness.icon || '').trim();
-  return icon && icon !== '◆' ? `<span class="harness-glyph">${esc(icon)}</span>`
+  return icon ? `<span class="harness-glyph" aria-hidden="true">${esc(icon)}</span>`
     : `<span class="harness-dot" style="--harness-accent:${harnessSwatch(harness.color)}" aria-hidden="true"></span>`;
 }
 
 function harnessOptionLabel(harness) {
   const icon = (harness.icon || '').trim();
-  return `${icon && icon !== '◆' ? `${esc(icon)} ` : ''}${esc(harness.name)}`;
+  return `${icon ? esc(icon) : '●'} ${esc(harness.name)}`;
 }
 
 function harnessById(id) {
@@ -45,14 +45,12 @@ function harnessTag(name) {
 
 // Harness chip for task cards: a tinted, accent-bordered tag carrying the
 // harness name. Colour alone was not distinguishable at this size, so the name
-// does the work and the colour only reinforces it. A custom icon is kept; the
-// default diamond is dropped since it says nothing.
+// does the work and the colour only reinforces it.
 function harnessBadgeHtml(harnessId) {
   const h = harnessById(harnessId);
   if (!h) return '';
-  const icon = (h.icon || '').trim();
-  const glyph = icon && icon !== '◆' ? `<span class="harness-glyph">${esc(icon)}</span>` : '';
-  return `<span class="harness-badge" style="--harness-accent:${harnessSwatch(h.color)}" title="Harness: ${esc(h.name)}">`
+  const glyph = harnessMarkerHtml(h);
+  return `<span class="harness-badge" style="--harness-accent:${harnessSwatch(h.color)}" title="Harness: ${escapeAttribute(h.name)}">`
     + `${glyph}${esc(harnessTag(h.name))}</span>`;
 }
 
@@ -1142,10 +1140,8 @@ function resultHarnessHtml(harnessId) {
   const title = esc(name).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   const swatch = TASK_COLORS.find(color => color.id === harness.color)?.swatch;
   const icon = (harness.icon || '').trim();
-  const custom = icon && icon !== '◆';
-  const glyph = custom ? `<span class="harness-glyph" aria-hidden="true">${esc(icon)}</span>` : '';
-  const dot = '<span class="harness-dot" aria-hidden="true"></span>';
-  return `<span class="harness-name${custom ? ' has-glyph' : ''}" style="--harness-accent:${swatch || 'var(--text-muted)'}" title="Harness: ${title}">${glyph}${dot}<span class="harness-name-text">${esc(name)}</span></span>`;
+  const marker = icon ? `<span class="harness-glyph" aria-hidden="true">${esc(icon)}</span>` : '<span class="harness-dot" aria-hidden="true"></span>';
+  return `<span class="harness-name" style="--harness-accent:${swatch || 'var(--text-muted)'}" title="Harness: ${title}">${marker}<span class="harness-name-text">${esc(name)}</span></span>`;
 }
 
 function messageCountHtml(count) {
@@ -2179,7 +2175,7 @@ async function openAddTask() {
   const project = currentProject();
   const available = new Set(project?.available_harnesses || []);
   const importable = (configCache?.harnesses || []).filter(h => available.has(h.id) && h.session_import_supported);
-  importHarness.innerHTML = importable.map(h => `<option value="${esc(h.id)}" ${h.id === project?.default_harness ? 'selected' : ''}>${harnessOptionLabel(h)}</option>`).join('');
+  importHarness.innerHTML = importable.map(h => `<option value="${esc(h.id)}" style="color:${harnessSwatch(h.color)}" ${h.id === project?.default_harness ? 'selected' : ''}>${harnessOptionLabel(h)}</option>`).join('');
   document.getElementById('import-mode-toggle').style.display = importable.length ? '' : 'none';
   document.getElementById('import-session-id').value = '';
   document.getElementById('import-label').value = '';
@@ -2485,7 +2481,7 @@ function renderProjectHarnessSection(selectedDefault) {
   const select = document.getElementById('prj-default-harness');
   const chosen = available.some(h => h.id === selectedDefault) ? selectedDefault : available[0]?.id;
   select.innerHTML = available.map(h =>
-    `<option value="${esc(h.id)}" ${h.id === chosen ? 'selected' : ''}>${harnessOptionLabel(h)}</option>`).join('');
+    `<option value="${esc(h.id)}" style="color:${harnessSwatch(h.color)}" ${h.id === chosen ? 'selected' : ''}>${harnessOptionLabel(h)}</option>`).join('');
   select.disabled = available.length === 0;
   const own = harnessesLocal.filter(h => h.only && h.only.includes(project.id)).map(h => h.name);
   document.getElementById('prj-use-shared-help').textContent =
@@ -2903,7 +2899,7 @@ function addHarnessForm() {
   document.getElementById('harness-modal-title').textContent = 'Add harness';
   document.getElementById('harness-delete-btn').style.display = 'none';
   document.getElementById('harness-name').value = '';
-  document.getElementById('harness-icon').value = '◆';
+  document.getElementById('harness-icon').value = '';
   document.getElementById('harness-command').value = '';
   document.getElementById('harness-args').value = '';
   document.getElementById('harness-sessions-dir').value = '';
@@ -2920,7 +2916,7 @@ function editHarness(id) {
   document.getElementById('harness-modal-title').textContent = 'Edit harness';
   document.getElementById('harness-delete-btn').style.display = '';
   document.getElementById('harness-name').value = h.name || '';
-  document.getElementById('harness-icon').value = h.icon || '◆';
+  document.getElementById('harness-icon').value = h.icon || '';
   document.getElementById('harness-command').value = h.command || '';
   document.getElementById('harness-args').value = (h.args || []).join(' ');
   document.getElementById('harness-sessions-dir').value = h.sessions_dir || '';
@@ -2939,7 +2935,7 @@ function saveHarness() {
   if (only && only.length === 0) {
     return flagInvalid(document.getElementById('harness-avail-projects'), 'Select at least one project, or choose "All projects".');
   }
-  const icon = document.getElementById('harness-icon').value.trim() || '◆';
+  const icon = document.getElementById('harness-icon').value.trim();
   const type = document.getElementById('harness-type').value;
   const argsRaw = document.getElementById('harness-args').value.trim();
   const args = argsRaw ? argsRaw.split(/\s+/) : [];
@@ -3021,7 +3017,7 @@ function renderTemplateHarnessOptions(selectedId) {
   const sel = document.getElementById('tmpl-harness');
   sel.innerHTML = ['<option value="">Use project default</option>']
     .concat(editedProjectHarnesses().map(h =>
-      `<option value="${esc(h.id)}" ${h.id === selectedId ? 'selected' : ''}>${harnessOptionLabel(h)}</option>`))
+      `<option value="${esc(h.id)}" style="color:${harnessSwatch(h.color)}" ${h.id === selectedId ? 'selected' : ''}>${harnessOptionLabel(h)}</option>`))
     .join('');
 }
 
@@ -3034,7 +3030,7 @@ function populateHarnessSelect(sel, selectedId) {
   const def = project?.default_harness;
   const chosen = available.has(selectedId) ? selectedId : def;
   sel.innerHTML = harnesses.map(h =>
-    `<option value="${esc(h.id)}" ${h.id === chosen ? 'selected' : ''}>${harnessOptionLabel(h)}${h.id === def ? ' (default)' : ''}</option>`
+    `<option value="${esc(h.id)}" style="color:${harnessSwatch(h.color)}" ${h.id === chosen ? 'selected' : ''}>${harnessOptionLabel(h)}${h.id === def ? ' (default)' : ''}</option>`
   ).join('');
 }
 

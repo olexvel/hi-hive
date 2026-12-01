@@ -480,7 +480,6 @@ button.toggle.is-on:not(:disabled):not([aria-disabled="true"]):hover { backgroun
 }
 .harness-name-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .harness-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--harness-accent); flex-shrink: 0; }
-.harness-name.has-glyph .harness-dot { display: none; }
 .result-card .fork-count {
   font: inherit; color: inherit; background: transparent; border: none; min-height: 0; padding: 0 3px; margin: 0 -3px;
   border-radius: 3px; display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0;
@@ -501,8 +500,7 @@ button.toggle.is-on:not(:disabled):not([aria-disabled="true"]):hover { backgroun
   .result-card { --action-space: 24px !important; }
   .result-card .actions .card-action { display: none; }
   .result-card .actions .card-menu-btn { display: inline-flex; align-items: center; justify-content: center; }
-  .result-card .harness-name-text, .result-card .harness-glyph { display: none; }
-  .result-card .harness-name.has-glyph .harness-dot { display: inline-block; }
+  .result-card .harness-name-text { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 }
 .result-card:hover .label,
 .result-card:focus-visible .label,
