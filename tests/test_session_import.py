@@ -79,6 +79,15 @@ def test_pi_rejects_bad_parent_and_mismatched_cwd(tmp_path, monkeypatch):
     assert str(tmp_path) in str(mismatch.value)
 
 
+def test_pi_rejects_missing_cwd_even_when_project_is_process_cwd(tmp_path):
+    root = tmp_path / 'sessions'
+    path = root / 'timestamp_id.jsonl'
+    for value in (None, '', '  '):
+        save(path, [{'type': 'session', 'version': 3, 'id': 'id', 'cwd': value}])
+        with pytest.raises(HiveError, match='does not record a working directory'):
+            session_import.read_pi(os.getcwd(), ['--session-dir', str(root)], 'id')
+
+
 def test_pi_configured_sessions_root_search_and_errors(tmp_path):
     cwd = tmp_path / 'project'
     cwd.mkdir()

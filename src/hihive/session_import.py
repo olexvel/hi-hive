@@ -333,8 +333,12 @@ def read_pi(cwd, args, session_id, sessions_dir=None):
             entries, identity = _read(path)
             if not entries or entries[0] != header:
                 raise HiveError("Session changed while reading; try again")
-            if os.path.realpath(str(header.get("cwd") or "")) != os.path.realpath(cwd):
-                recorded_folder = str(header.get("cwd") or "")
+            recorded = header.get("cwd")
+            if not isinstance(recorded, str) or not recorded.strip():
+                recorded_folder = ""
+                continue
+            if os.path.realpath(recorded) != os.path.realpath(cwd):
+                recorded_folder = recorded
                 continue
             matches.append((entries, identity))
     except HiveError as error:
