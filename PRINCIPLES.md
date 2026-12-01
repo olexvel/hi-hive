@@ -21,6 +21,14 @@ Use what already exists, on its own or in combination, before introducing someth
 For example, use the existing cancelled task state instead of adding stopped. The distinction tells users little but adds another
 state to handle.
 
+## CLI
+
+Every command uses strict argument parsing.
+Reject unknown options, duplicate or conflicting flags, missing values, and unexpected positional arguments before taking any action.
+Never reinterpret invalid syntax as a message, prompt, label, or other data.
+Use the standard `--` separator for intentional positional text that begins with a dash.
+Errors state the problem and show command-specific usage.
+
 ## UX and UI
 
 Light by default, not a dashboard of indicators for every occasion.
