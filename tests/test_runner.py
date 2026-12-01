@@ -319,7 +319,29 @@ def test_background_work_and_completion_generation_prevent_idle_shutdown(h, monk
     from hihive import runner as runner_module
 
     now = [0.0]
-    monkeypatch.setattr(runner_module, 'clock', lambda: now[0])
+    target = [None]
+    observed = threading.Event()
+    evaluations = [0]
+    def controlled_clock():
+        runner = h.runner
+        if (runner and threading.current_thread() is runner._thread and runner._lock.locked()
+                and sys._getframe(1).f_code is LiveRunner._run.__code__
+                and runner._state == 'idle' and now[0] == target[0]):
+            evaluations[0] += 1
+            # The next idle-loop clock read proves the previous evaluation finished.
+            if evaluations[0] >= 2:
+                observed.set()
+        return now[0]
+    def observe_time(value):
+        with h.runner._lock:
+            evaluations[0] = 0
+            observed.clear()
+            target[0] = value
+            now[0] = value
+        assert observed.wait(5), f"Runner did not evaluate idle shutdown at {value}"
+        assert h.runner.state == 'idle'
+
+    monkeypatch.setattr(runner_module, 'clock', controlled_clock)
     h.launch("claude-code", idle_timeout=1)
     checked = threading.Event()
     original_ready = h.runner.protocol.idle_shutdown_ready
@@ -339,8 +361,7 @@ def test_background_work_and_completion_generation_prevent_idle_shutdown(h, monk
     h.protocol_event({"type": "system", "subtype": "background_tasks_changed", "tasks": []})
     with h.runner._lock:
         assert h.runner._last_activity == 2.0, "Task completion must start a fresh grace period"
-        now[0] = 2.9
-        assert h.runner._state == "idle"
+    observe_time(2.9)
     h.protocol_event({"type": "system", "subtype": "init", "capabilities": ["msg_lifecycle_v1"]})
     checked.clear()
     now[0] = 5.0
@@ -349,8 +370,7 @@ def test_background_work_and_completion_generation_prevent_idle_shutdown(h, monk
     h.protocol_event({"type": "result", "uuid": "completion", "origin": {"kind": "task-notification"}, "result": "Done"})
     with h.runner._lock:
         assert h.runner._last_activity == 5.0, "Completion reply must start a fresh grace period"
-        now[0] = 5.9
-        assert h.runner._state == "idle"
+    observe_time(5.9)
     now[0] = 6.1
     h.wait(lambda: h.runner.state == "exited")
     assert any(output["content"] == "Done" for output in h.of("output"))
