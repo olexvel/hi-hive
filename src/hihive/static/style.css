@@ -1226,23 +1226,6 @@ textarea.code {
   font-weight: 400;
   color: var(--text-muted);
 }
-.harness-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 1px 6px;
-  border-radius: 3px;
-  font-family: 'SF Mono', 'Fira Code', monospace;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  line-height: 15px;
-  white-space: nowrap;
-  color: color-mix(in srgb, var(--harness-accent) 82%, var(--text));
-  background: color-mix(in srgb, var(--harness-accent) 13%, transparent);
-  border: 1px solid color-mix(in srgb, var(--harness-accent) 34%, transparent);
-}
 .task-cost {
   font-family: 'SF Mono', 'Fira Code', monospace;
   font-variant-numeric: tabular-nums;
@@ -1252,11 +1235,6 @@ textarea.code {
 #detail-cost .task-cost {
   font-size: 12px;
   color: var(--text-muted);
-}
-
-.harness-badge .harness-glyph {
-  font-size: 11px;
-  line-height: 1;
 }
 
 #tmpl-review-sections {

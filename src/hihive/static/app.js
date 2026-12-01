@@ -29,29 +29,11 @@ function harnessMarkerHtml(harness) {
 
 function harnessOptionLabel(harness) {
   const icon = (harness.icon || '').trim();
-  return `${icon ? esc(icon) : '●'} ${esc(harness.name)}`;
+  return `${icon ? `${esc(icon)} ` : ''}${esc(harness.name)}`;
 }
 
 function harnessById(id) {
   return (configCache?.harnesses || []).find(h => h.id === id) || null;
-}
-
-// The harness name itself is the identifier on a card — shortened so a long
-// id can't crowd the meta row.
-function harnessTag(name) {
-  const n = (name || '').trim();
-  return n.length > 14 ? `${n.slice(0, 13)}…` : n;
-}
-
-// Harness chip for task cards: a tinted, accent-bordered tag carrying the
-// harness name. Colour alone was not distinguishable at this size, so the name
-// does the work and the colour only reinforces it.
-function harnessBadgeHtml(harnessId) {
-  const h = harnessById(harnessId);
-  if (!h) return '';
-  const glyph = harnessMarkerHtml(h);
-  return `<span class="harness-badge" style="--harness-accent:${harnessSwatch(h.color)}" title="Harness: ${escapeAttribute(h.name)}">`
-    + `${glyph}${esc(harnessTag(h.name))}</span>`;
 }
 
 // Money the harness reports for the task's session. Only rendered when the
@@ -2175,7 +2157,7 @@ async function openAddTask() {
   const project = currentProject();
   const available = new Set(project?.available_harnesses || []);
   const importable = (configCache?.harnesses || []).filter(h => available.has(h.id) && h.session_import_supported);
-  importHarness.innerHTML = importable.map(h => `<option value="${esc(h.id)}" style="color:${harnessSwatch(h.color)}" ${h.id === project?.default_harness ? 'selected' : ''}>${harnessOptionLabel(h)}</option>`).join('');
+  importHarness.innerHTML = importable.map(h => `<option value="${esc(h.id)}" ${h.id === project?.default_harness ? 'selected' : ''}>${harnessOptionLabel(h)}</option>`).join('');
   document.getElementById('import-mode-toggle').style.display = importable.length ? '' : 'none';
   document.getElementById('import-session-id').value = '';
   document.getElementById('import-label').value = '';
@@ -2481,7 +2463,7 @@ function renderProjectHarnessSection(selectedDefault) {
   const select = document.getElementById('prj-default-harness');
   const chosen = available.some(h => h.id === selectedDefault) ? selectedDefault : available[0]?.id;
   select.innerHTML = available.map(h =>
-    `<option value="${esc(h.id)}" style="color:${harnessSwatch(h.color)}" ${h.id === chosen ? 'selected' : ''}>${harnessOptionLabel(h)}</option>`).join('');
+    `<option value="${esc(h.id)}" ${h.id === chosen ? 'selected' : ''}>${harnessOptionLabel(h)}</option>`).join('');
   select.disabled = available.length === 0;
   const own = harnessesLocal.filter(h => h.only && h.only.includes(project.id)).map(h => h.name);
   document.getElementById('prj-use-shared-help').textContent =
@@ -3017,7 +2999,7 @@ function renderTemplateHarnessOptions(selectedId) {
   const sel = document.getElementById('tmpl-harness');
   sel.innerHTML = ['<option value="">Use project default</option>']
     .concat(editedProjectHarnesses().map(h =>
-      `<option value="${esc(h.id)}" style="color:${harnessSwatch(h.color)}" ${h.id === selectedId ? 'selected' : ''}>${harnessOptionLabel(h)}</option>`))
+      `<option value="${esc(h.id)}" ${h.id === selectedId ? 'selected' : ''}>${harnessOptionLabel(h)}</option>`))
     .join('');
 }
 
@@ -3030,7 +3012,7 @@ function populateHarnessSelect(sel, selectedId) {
   const def = project?.default_harness;
   const chosen = available.has(selectedId) ? selectedId : def;
   sel.innerHTML = harnesses.map(h =>
-    `<option value="${esc(h.id)}" style="color:${harnessSwatch(h.color)}" ${h.id === chosen ? 'selected' : ''}>${harnessOptionLabel(h)}${h.id === def ? ' (default)' : ''}</option>`
+    `<option value="${esc(h.id)}" ${h.id === chosen ? 'selected' : ''}>${harnessOptionLabel(h)}${h.id === def ? ' (default)' : ''}</option>`
   ).join('');
 }
 

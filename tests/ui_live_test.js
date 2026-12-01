@@ -869,12 +869,17 @@ test('settings and selectors use a dot for empty icons and preserve every chosen
   const { context } = client();
   context.h = { name: '<Pi>', icon: '', color: 'rose' };
   assert.match(vm.runInContext('harnessMarkerHtml(h)', context), /harness-dot/);
-  assert.equal(vm.runInContext('harnessOptionLabel(h)', context), '● &lt;Pi&gt;');
+  assert.equal(vm.runInContext('harnessOptionLabel(h)', context), '&lt;Pi&gt;');
   for (const icon of ['◆', '✦', '★']) {
     context.h.icon = icon;
     assert.match(vm.runInContext('harnessMarkerHtml(h)', context), /harness-glyph.*aria-hidden="true"/);
     assert.equal(vm.runInContext('harnessOptionLabel(h)', context), `${icon} &lt;Pi&gt;`);
   }
+  const source = fs.readFileSync('src/hihive/static/app.js', 'utf8');
+  const html = fs.readFileSync('src/hihive/static/index.html', 'utf8');
+  assert.doesNotMatch(source, /<option[^\n]*style="color:\$\{harnessSwatch/);
+  assert.match(html, /<label for="harness-icon">Icon<\/label>/);
+  assert.doesNotMatch(source, /function harnessBadgeHtml/);
 });
 
 test('harness form defaults empty and saves a cleared icon', () => {
