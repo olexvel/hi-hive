@@ -105,6 +105,75 @@ class FakeCLI(HiHiveCLI):
         pass
 
 
+@pytest.mark.parametrize('argv', [
+    ['projects', 'extra'], ['status', '--unknown'], ['templates', 'extra'],
+    ['harnesses', '--bad'], ['queue', 'extra'], ['open', 'extra'],
+    ['start', '-p', 'hello', '--stdin'], ['start', 'template', 'one', 'two'],
+    ['start', '-p', 'hello', '--label'], ['start', '-p', 'hello', '-p', 'again'],
+    ['start', 'template', '--label', 'no'], ['import', 'id', '--harness', 'Pi', 'extra'],
+    ['import', 'id', '--harness', '--label', 'label'], ['results', '--all', '--limit', '3'],
+    ['results', '--limit', '3', '--limit', '4'], ['show', 'id', 'extra'],
+    ['show', 'id', '--review', '--full'], ['wait', 'id', 'extra'],
+    ['label', 'id', 'name', 'extra'], ['followup', 'id', '--stdin'],
+    ['followup', 'id', 'message', '--unknown'], ['followup', 'id', 'message', 'extra'],
+    ['followup', 'id', '--cancel', '--wait'], ['followup', 'id', '--cancel', 'message'],
+    ['cancel', 'id', 'extra'], ['retry', 'id', '--harness'],
+    ['fork', 'id', 'prompt', '--label', 'a', '--label', 'b'],
+    ['fork', 'id', 'prompt', '--unknown'], ['help', 'extra'],
+    ['--project', 'p', 'queue', '--project', 'q'], ['--project', '--bad', 'queue'],
+    ['queue', '--project'], ['--version', '--bad'],
+])
+def test_invalid_cli_arguments_never_make_a_request(argv, monkeypatch, capsys):
+    monkeypatch.delenv('HIVE_TOKEN', raising=False)
+    cli = HiHiveCLI()
+    cli.get = lambda *args: pytest.fail('invalid arguments must not make a request')
+    cli.post = lambda *args: pytest.fail('invalid arguments must not mutate')
+    with pytest.raises(Exit) as failure:
+        cli.run(argv)
+    assert failure.value.code != 0
+    assert capsys.readouterr().err.strip()
+
+
+@pytest.mark.parametrize('argv', [
+    ['serve', '--port'], ['serve', '--shell-env', '--shell-env'], ['serve', 'extra'],
+    ['health', '--bad'], ['setup-harnesses', '--fresh', '--offer'],
+    ['setup-harnesses', '--fresh', '--plain', '--plain'],
+    ['service', 'install', '--port', '9999', 'extra'], ['service', 'status', '--port', '9999'],
+    ['service', 'uninstall', '--unknown'], ['service', 'available', 'extra'],
+    ['service', 'installed', '--bad'], ['service', 'restart', 'extra'],
+])
+def test_invalid_server_arguments_do_not_execute_commands(argv, monkeypatch):
+    from hihive import cli as cli_module, service
+    for name in ('install', 'uninstall', 'status', 'restart', 'available', 'installed'):
+        monkeypatch.setattr(service, name, lambda *args: pytest.fail('invalid service command executed'))
+    monkeypatch.setattr(cli_module, 'serve', lambda *args: pytest.fail('invalid serve executed'))
+    monkeypatch.setattr(cli_module, 'health', lambda *args: pytest.fail('invalid health executed'))
+    monkeypatch.setattr(cli_module, 'setup_coding_agents', lambda *args: pytest.fail('invalid setup executed'))
+    with pytest.raises(SystemExit) as failure:
+        cli_module.main(argv)
+    assert failure.value.code != 0
+
+
+def test_followup_separator_preserves_literal_option_and_quoted_message(monkeypatch):
+    monkeypatch.delenv('HIVE_TOKEN', raising=False)
+    cli = FakeCLI([{'status':'completed', 'messages':[]}])
+    cli.run(['followup', 'task-id', '--', '--stdin'])
+    assert cli.posts[-1][1] == {'message':'--stdin'}
+    cli.snapshots = [{'status':'completed', 'messages':[]}]
+    cli.run(['followup', 'task-id', 'quoted words'])
+    assert cli.posts[-1][1] == {'message':'quoted words'}
+
+
+def test_parser_accepts_mixed_order_quoted_values_and_separator():
+    from hihive.cli import parse_arguments
+    args, options = parse_arguments('fork', ['--label=-draft', 'task-id', '--confirm-session-ownership', '--', '--review this'])
+    assert args == ['task-id', '--review this']
+    assert options == {'--label': '-draft', '--confirm-session-ownership': True}
+    args, options = parse_arguments('start', ['--harness', 'Pi', '-p=--literal prompt', '--label', 'multi word'])
+    assert args == []
+    assert options == {'--harness':'Pi', '-p':'--literal prompt', '--label':'multi word'}
+
+
 def test_import_uses_selected_project_and_exact_session_id(monkeypatch, capsys):
     monkeypatch.delenv('HIVE_TOKEN', raising=False)
     cli = HiHiveCLI()
@@ -180,7 +249,7 @@ def test_label_resolves_the_task_and_prints_the_cleaned_label(capsys):
             return {"ok": True, "label": "New label"}
 
     cli = LabelCLI([])
-    cli.run(["label", "task", "New", "label"])
+    cli.run(["label", "task", "New label"])
 
     assert cli.posts == [("/api/tasks/task-id/label", {"label": "New label"})]
     assert capsys.readouterr().out == "Changed label for task-id: New label\n"
@@ -189,7 +258,7 @@ def test_label_resolves_the_task_and_prints_the_cleaned_label(capsys):
 def test_label_requires_an_id_and_nonempty_label(capsys):
     with pytest.raises(Exit):
         FakeCLI([]).run(["label", "task-id"])
-    assert 'Usage: hihive label <id> "new label"' in capsys.readouterr().err
+    assert 'Invalid number of arguments for label' in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("status", ["failed", "cancelled"])
