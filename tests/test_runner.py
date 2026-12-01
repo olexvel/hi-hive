@@ -3,6 +3,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 import uuid
 
@@ -314,24 +315,43 @@ def test_claude_idle_shutdown_queries_state(h):
     assert not h.of("error")
 
 
-def test_background_work_and_completion_generation_prevent_idle_shutdown(h):
-    h.launch("claude-code", idle_timeout=0.1)
+def test_background_work_and_completion_generation_prevent_idle_shutdown(h, monkeypatch):
+    from hihive import runner as runner_module
+
+    now = [0.0]
+    monkeypatch.setattr(runner_module, 'clock', lambda: now[0])
+    h.launch("claude-code", idle_timeout=1)
+    checked = threading.Event()
+    original_ready = h.runner.protocol.idle_shutdown_ready
+    def observe_check(runner):
+        result = original_ready(runner)
+        checked.set()
+        return result
+    h.runner.protocol.idle_shutdown_ready = observe_check
     h.protocol_event({"type": "system", "subtype": "background_tasks_changed",
                       "tasks": [{"task_id": "monitor", "task_type": "local_bash"}]})
     h.release()
     h.wait(lambda: h.runner.state == "idle")
-    time.sleep(0.2)
+    now[0] = 2.0
+    assert checked.wait(5), "Runner did not check idle shutdown while background work was active"
     assert h.runner.state == "idle", "Background work must outlive the idle timeout"
     # Last task ends, but Claude has not started its completion turn yet.
     h.protocol_event({"type": "system", "subtype": "background_tasks_changed", "tasks": []})
-    time.sleep(0.02)
-    assert h.runner.state == "idle", "Task completion must start a fresh grace period"
+    with h.runner._lock:
+        assert h.runner._last_activity == 2.0, "Task completion must start a fresh grace period"
+        now[0] = 2.9
+        assert h.runner._state == "idle"
     h.protocol_event({"type": "system", "subtype": "init", "capabilities": ["msg_lifecycle_v1"]})
-    time.sleep(0.2)
+    checked.clear()
+    now[0] = 5.0
+    assert checked.wait(5), "Runner did not check idle shutdown during the completion turn"
     assert h.runner.state == "idle", "An active completion turn must not be interrupted"
     h.protocol_event({"type": "result", "uuid": "completion", "origin": {"kind": "task-notification"}, "result": "Done"})
-    time.sleep(0.02)
-    assert h.runner.state == "idle", "Completion reply must start a fresh grace period"
+    with h.runner._lock:
+        assert h.runner._last_activity == 5.0, "Completion reply must start a fresh grace period"
+        now[0] = 5.9
+        assert h.runner._state == "idle"
+    now[0] = 6.1
     h.wait(lambda: h.runner.state == "exited")
     assert any(output["content"] == "Done" for output in h.of("output"))
     assert not h.of("error")
