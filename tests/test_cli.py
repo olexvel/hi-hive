@@ -164,6 +164,59 @@ def test_followup_separator_preserves_literal_option_and_quoted_message(monkeypa
     assert cli.posts[-1][1] == {'message':'quoted words'}
 
 
+@pytest.mark.parametrize('command', [
+    'projects', 'status', 'templates', 'harnesses', 'start', 'import', 'queue', 'results',
+    'show', 'wait', 'label', 'followup', 'cancel', 'retry', 'fork', 'open', 'help',
+    'serve', 'health', 'setup-harnesses', 'service',
+])
+def test_command_help_forms_and_errors_share_canonical_usage(command, monkeypatch, capsys):
+    from hihive import cli as cli_module
+    monkeypatch.delenv('HIVE_TOKEN', raising=False)
+    expected = cli_module.command_usage(command)
+    assert cli_module.COMMAND_USAGE[command] in cli_module.USAGE
+    for argv in ([command, '--help'], ['help', command]):
+        cli_module.main(argv)
+        captured = capsys.readouterr()
+        assert expected in captured.out
+        assert not captured.err
+    with pytest.raises(SystemExit) as failure:
+        cli_module.main([command, '--not-a-real-option'])
+    assert failure.value.code != 0
+    captured = capsys.readouterr()
+    error = str(failure.value.code) if isinstance(failure.value.code, str) else captured.err
+    assert expected in error
+    assert error.splitlines()[0] != expected
+
+
+def test_service_action_help_and_invalid_arguments_use_action_usage(capsys):
+    from hihive import cli as cli_module
+    cli_module.main(['service', 'install', '--help'])
+    assert cli_module.command_usage('service install') in capsys.readouterr().out
+    cli_module.main(['help', 'service', 'install'])
+    assert cli_module.command_usage('service install') in capsys.readouterr().out
+    with pytest.raises(SystemExit) as failure:
+        cli_module.main(['service', 'status', '--bad'])
+    assert cli_module.command_usage('service status') in str(failure.value.code)
+
+
+def test_parse_errors_explain_separator_and_equals_forms(capsys, monkeypatch):
+    monkeypatch.delenv('HIVE_TOKEN', raising=False)
+    with pytest.raises(Exit):
+        HiHiveCLI().run(['followup', 'id', '--stdin'])
+    error = capsys.readouterr().err
+    assert 'Unknown option: --stdin.' in error
+    assert 'Use -- before a positional value beginning with -.' in error
+    assert 'Usage: hihive' in error
+    with pytest.raises(Exit):
+        HiHiveCLI().run(['start', '-p', '--something'])
+    assert 'use -p=VALUE' in capsys.readouterr().err
+    with pytest.raises(Exit):
+        HiHiveCLI().run(['start'])
+    error = capsys.readouterr().err
+    assert 'Provide a template or use -p with a prompt.' in error
+    assert '--label requires' not in error
+
+
 def test_parser_accepts_mixed_order_quoted_values_and_separator():
     from hihive.cli import parse_arguments
     args, options = parse_arguments('fork', ['--label=-draft', 'task-id', '--confirm-session-ownership', '--', '--review this'])
@@ -258,7 +311,7 @@ def test_label_resolves_the_task_and_prints_the_cleaned_label(capsys):
 def test_label_requires_an_id_and_nonempty_label(capsys):
     with pytest.raises(Exit):
         FakeCLI([]).run(["label", "task-id"])
-    assert 'Invalid number of arguments for label' in capsys.readouterr().err
+    assert 'Usage: hihive [--project NAME] label <id> "new label"' in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("status", ["failed", "cancelled"])
