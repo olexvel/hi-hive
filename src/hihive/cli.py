@@ -36,61 +36,83 @@ Projects:
   (--project or $HIVE_PROJECT): then the task must belong to it.
 
 Commands:
-  projects                    List projects (* = project other commands would use)
-  status                      Show queue/running/completed counts
-  templates                   List prompt templates
-  harnesses                   List harnesses available in the project (* = default)
-  start <template> [input] [--harness NAME]
-                                      Start a task from a saved template (see `templates`).
-                                      <input> replaces %{input} in the template body and is used as the label.
-                                      Omit <input> for templates with no %{input}; the label falls back to the template name.
-  start -p "prompt" [--label LABEL] [--harness NAME]
-                                      Start a one-off task with a raw prompt (no template).
-                                      Label defaults to the first 60 chars of the prompt.
-  import <session-id> --harness NAME [--label LABEL]
-                              Import an existing native harness session into Results.
-  queue                       List queued and running tasks
-  results [--limit N] [--all] [--no-pager]
-                              List completed tasks (forks indented under their parent).
-                              Default: last 20 root tasks (with all their forks). Use --limit N
-                              or --all to override. Output is paged through $PAGER (or less)
-                              when stdout is a TTY; use --no-pager or pipe to grep/head to filter.
-  show <id> [--review|--followup|--full] [--no-header]
-                              Show task content. Default: agent output only.
-                              --review   show review sections instead
-                              --followup show follow-up messages instead
-                              --full     show output + reviews + follow-ups
-                              --no-header suppress the label/status header
-  wait <id>                   Wait for task to complete
-  label <id> "new label"      Change a task's label
-  followup <id> "message" [--confirm-session-ownership]
-                                   Send a message to the agent (steers the agent if it is already working)
-  followup <id> "message" --wait   Send and wait for the conversation run to finish; print its latest answer
-  followup <id> --cancel           Stop the active conversation run, including all pending messages
-  cancel <id>                 Cancel a task
-  retry <id> [--harness NAME] Retry a task (refused if the task has forks)
-  fork <id> "prompt" [--label LABEL] [--confirm-session-ownership]
-                              Fork a finished task; resumes its session and branches with new prompt
-  open                        Open the web UI and log this browser in
-
-Server commands:
-  serve [--port N] [--shell-env]
-                              Run the server in the foreground (default port: $PORT or 4567).
-                              --shell-env loads your login shell's environment first (used by the service)
-  service install [--port N]  Install the login service (launchd on macOS, systemd on Linux)
-  service uninstall           Stop and remove the login service
-  service status              Show service status
-  service restart             Restart the installed service
 
 Notes:
   prompt — the message sent to the agent
   label  — short identifier shown in task lists; auto-derived from prompt if not given
+  Quote multiword positional values. Use -- before positional values beginning with -.
+  For option values beginning with -, use the equals form, e.g. --label=-example.
 
 Task IDs can be shortened to a unique prefix (e.g. "4f63e134" instead of full UUID).
 Server data: ~/.hihive (override with HIVE_HOME); the CLI connects to the server that uses it.
 Agents started by Hive get $HIVE_TOKEN, which limits them to their task's project; when it is
 set, the CLI uses only that token and never reads ~/.hihive/token.
 """
+
+
+COMMAND_USAGE = {
+    'projects': 'hihive [--project NAME] projects',
+    'status': 'hihive [--project NAME] status',
+    'templates': 'hihive [--project NAME] templates',
+    'harnesses': 'hihive [--project NAME] harnesses',
+    'start': 'hihive [--project NAME] start <template> [input] [--harness NAME]\n       hihive [--project NAME] start -p PROMPT [--label LABEL] [--harness NAME]',
+    'import': 'hihive [--project NAME] import <session-id> --harness NAME [--label LABEL]',
+    'queue': 'hihive [--project NAME] queue',
+    'results': 'hihive [--project NAME] results [--limit N | --all] [--no-pager]',
+    'show': 'hihive [--project NAME] show <id> [--review | --followup | --full] [--no-header]',
+    'wait': 'hihive [--project NAME] wait <id>',
+    'label': 'hihive [--project NAME] label <id> "new label"',
+    'followup': 'hihive [--project NAME] followup <id> "message" [--wait] [--confirm-session-ownership]\n       hihive [--project NAME] followup <id> --cancel',
+    'cancel': 'hihive [--project NAME] cancel <id>',
+    'retry': 'hihive [--project NAME] retry <id> [--harness NAME]',
+    'fork': 'hihive [--project NAME] fork <id> "prompt" [--label LABEL] [--confirm-session-ownership]',
+    'open': 'hihive open',
+    'help': 'hihive help [command]',
+    'serve': 'hihive serve [--port N] [--shell-env]',
+    'health': 'hihive health',
+    'setup-harnesses': 'hihive setup-harnesses (--fresh | --offer) [--plain]',
+    'service': 'hihive service install [--port N]\n       hihive service <uninstall | status | restart | available | installed>',
+    'service install': 'hihive service install [--port N]',
+    'service uninstall': 'hihive service uninstall',
+    'service status': 'hihive service status',
+    'service restart': 'hihive service restart',
+    'service available': 'hihive service available',
+    'service installed': 'hihive service installed',
+}
+
+COMMAND_DESCRIPTIONS = {
+    'projects': 'List projects.', 'status': 'Show task counts.', 'templates': 'List templates.',
+    'harnesses': 'List available harnesses.', 'start': 'Start a task from a template or prompt.',
+    'import': 'Import a harness session.', 'queue': 'List queued and running tasks.',
+    'results': 'List completed tasks. Defaults to 20 root tasks; use --all or --limit to change that.',
+    'show': 'Show task output; --review, --followup and --full select conversation views.',
+    'wait': 'Wait for a task to finish.', 'label': 'Change a task label.',
+    'followup': 'Send a message or stop the active conversation. --wait waits until the reply finishes and prints it.', 'cancel': 'Cancel a task.',
+    'retry': 'Retry a task.', 'fork': 'Fork a task.', 'open': 'Open the web UI.',
+    'help': 'Show help.', 'serve': 'Run the server in the foreground.',
+    'health': 'Check server health.', 'setup-harnesses': 'Detect and configure harnesses.',
+    'service': 'Manage the background service.',
+}
+
+# The top-level and command-specific help use the same command syntax.
+USAGE = USAGE[:USAGE.index('Commands:')] + 'Commands:\n' + ''.join(
+    f'  {syntax}\n    {COMMAND_DESCRIPTIONS[name]}\n' for name, syntax in COMMAND_USAGE.items() if name in COMMAND_DESCRIPTIONS
+) + '\n' + USAGE[USAGE.index('Notes:'):]
+
+
+def command_usage(command):
+    return f'Usage: {COMMAND_USAGE[command]}'
+
+
+def parse_error(command, message):
+    return f'{message}\n{command_usage(command)}'
+
+
+def print_command_help(command):
+    puts(command_usage(command))
+    description = COMMAND_DESCRIPTIONS.get(command)
+    if description:
+        puts(description)
 
 
 class Exit(Exception):
@@ -103,6 +125,102 @@ def puts(text=""):
     """Print like Ruby's puts: no extra newline when the text already ends with one."""
     text = "" if text is None else str(text)
     sys.stdout.write(text if text.endswith("\n") else text + "\n")
+
+
+# Each option is either a flag or takes exactly one value. Parsing happens
+# before resolving projects or tasks, so invalid input cannot trigger a request.
+COMMAND_ARGS = {
+    'projects': ({}, 0, 0), 'status': ({}, 0, 0), 'templates': ({}, 0, 0),
+    'harnesses': ({}, 0, 0), 'queue': ({}, 0, 0), 'open': ({}, 0, 0),
+    'start': ({'-p': True, '--label': True, '--harness': True}, 0, 2),
+    'import': ({'--label': True, '--harness': True}, 1, 1),
+    'results': ({'--no-pager': False, '--all': False, '--limit': True}, 0, 0),
+    'show': ({'--review': False, '--followup': False, '--full': False, '--no-header': False}, 1, 1),
+    'wait': ({}, 1, 1), 'label': ({}, 2, 2),
+    'followup': ({'--cancel': False, '--wait': False, '--confirm-session-ownership': False}, 1, 2),
+    'cancel': ({}, 1, 1), 'retry': ({'--harness': True}, 1, 1),
+    'fork': ({'--label': True, '--confirm-session-ownership': False}, 2, 2),
+    'help': ({}, 0, 0),
+    'serve': ({'--port': True, '--shell-env': False}, 0, 0),
+    'health': ({}, 0, 0),
+    'setup-harnesses': ({'--fresh': False, '--offer': False, '--plain': False}, 0, 0),
+    'service': ({'--port': True}, 1, 1),
+}
+
+
+def parse_arguments(command, args, allow_project=True):
+    spec, minimum, maximum = COMMAND_ARGS[command]
+    spec = {**spec, **({'--project': True} if allow_project else {})}
+    positionals, options = [], {}
+    literal = False
+    index = 0
+    while index < len(args):
+        value = args[index]
+        if not literal and value == '--':
+            literal = True
+        elif not literal and value.startswith('-'):
+            option, equals, attached = value.partition('=')
+            if option not in spec or (equals and not spec[option]):
+                hint = ' To send text that starts with -, put -- before it.' if command in ('start', 'label', 'followup', 'fork') else ''
+                raise ValueError(f'Unknown option: {value}.{hint}')
+            if option in options:
+                raise ValueError(f'Option specified more than once: {option}.')
+            if spec[option]:
+                if equals:
+                    if not attached:
+                        raise ValueError(f'Missing value after {option}.')
+                    options[option] = attached
+                else:
+                    index += 1
+                    if index >= len(args):
+                        raise ValueError(f'Missing value after {option}.')
+                    if args[index].startswith('-'):
+                        raise ValueError(f'Missing value after {option}. For a value beginning with -, use {option}=VALUE.')
+                    options[option] = args[index]
+            else:
+                options[option] = True
+        else:
+            positionals.append(value)
+        index += 1
+    if len(positionals) < minimum:
+        required = {
+            'import': ('session ID',), 'show': ('task ID',), 'wait': ('task ID',),
+            'label': ('task ID', 'label'), 'followup': ('task ID',), 'cancel': ('task ID',),
+            'retry': ('task ID',), 'fork': ('task ID', 'prompt'), 'service': ('service action',),
+        }
+        items = required.get(command, ())
+        item = items[len(positionals)] if len(positionals) < len(items) else 'required arguments'
+        raise ValueError(f'Missing {item}.')
+    if len(positionals) > maximum:
+        raise ValueError('Too many positional arguments.')
+    if command == 'start':
+        if '-p' in options and positionals:
+            raise ValueError('A prompt with -p cannot be combined with a template or input.')
+        if '-p' not in options and not positionals:
+            raise ValueError('Provide a template or use -p with a prompt.')
+        if '-p' not in options and '--label' in options:
+            raise ValueError('--label requires -p.')
+    if command == 'import' and '--harness' not in options:
+        raise ValueError('Import requires --harness NAME.')
+    if command == 'followup':
+        if '--cancel' in options and (len(positionals) != 1 or '--wait' in options or '--confirm-session-ownership' in options):
+            raise ValueError('--cancel cannot be combined with a message, --wait or --confirm-session-ownership.')
+        if '--cancel' not in options and len(positionals) != 2:
+            raise ValueError('Missing message.')
+    if command == 'show' and sum(flag in options for flag in ('--review', '--followup', '--full')) > 1:
+        raise ValueError('Choose only one of --review, --followup or --full.')
+    if command == 'results' and '--all' in options and '--limit' in options:
+        raise ValueError('--all and --limit cannot be combined.')
+    if command == 'setup-harnesses' and (('--fresh' in options) == ('--offer' in options)):
+        raise ValueError('Choose exactly one of --fresh or --offer.')
+    if '--port' in options and not options['--port'].isdigit():
+        raise ValueError(f"Invalid port: {options['--port']}.")
+    if command == 'service':
+        if positionals[0] not in ('install', 'uninstall', 'status', 'restart', 'available', 'installed'):
+            raise ValueError(f'Unknown service action: {positionals[0]}.')
+        if '--port' in options and positionals[0] != 'install':
+            raise ValueError('--port is only supported for service install.')
+    return positionals, options
 
 
 class HiHiveCLI:
@@ -118,11 +236,47 @@ class HiHiveCLI:
 
     def run(self, argv):
         argv = list(argv)
-        if argv == ["--version"]:
+        if argv and argv[0] == '--version':
+            if len(argv) != 1:
+                self.die('--version cannot be combined with other arguments.\nUsage: hihive --version')
             puts(version_text())
             return
-        self.project_arg = self.take_named_arg(argv, "--project")
+        self.project_arg = None
+        if argv and argv[0].startswith('--project='):
+            self.project_arg = argv.pop(0).partition('=')[2]
+            if not self.project_arg:
+                command = argv[0] if argv and argv[0] in COMMAND_USAGE else None
+                self.die(parse_error(command, 'Missing value after --project.') if command else 'Missing value after --project.\nUsage: hihive [--project NAME] <command> [args]')
+        elif argv and argv[0] == '--project':
+            if len(argv) < 2 or argv[1].startswith('-'):
+                command = next((arg for arg in argv[1:] if arg in COMMAND_USAGE), None)
+                reason = 'Missing value after --project.'
+                if len(argv) > 1 and argv[1].startswith('-'):
+                    reason += ' For a value beginning with -, use --project=VALUE.'
+                self.die(parse_error(command, reason) if command else f'{reason}\nUsage: hihive [--project NAME] <command> [args]')
+            self.project_arg = argv[1]
+            del argv[:2]
         command = argv.pop(0) if argv else None
+        if command in ('-h', '--help'):
+            command = 'help'
+        if command in COMMAND_ARGS and argv == ['--help']:
+            print_command_help(command)
+            return
+        if command == 'help' and argv:
+            name = ' '.join(argv)
+            if name not in COMMAND_USAGE:
+                self.die(parse_error('help', f'Unknown command: {name}.'))
+            print_command_help(name)
+            return
+        if command in COMMAND_ARGS:
+            try:
+                _, options = parse_arguments(command, argv)
+            except ValueError as error:
+                self.die(parse_error(command, str(error)))
+            if '--project' in options:
+                if self.project_arg is not None:
+                    self.die(parse_error(command, 'Option specified more than once: --project.'))
+                self.project_arg = options['--project']
         if self.agent_token and not self.token and command not in ("help", "-h", "--help", None):
             self.die("HIVE_TOKEN is set but empty. Unset it to use the token in ~/.hihive/token.")
         commands = {
@@ -148,9 +302,15 @@ class HiHiveCLI:
         elif command in ("help", "-h", "--help", None):
             sys.stdout.write(USAGE)
         else:
-            self.die(f"Unknown command: {command}. Run 'hihive help' for usage.")
+            self.die(f"Unknown command: {command}.\nUsage: hihive [--project NAME] <command> [args]")
 
     # --- Commands ---
+
+    def _parse(self, command, args):
+        try:
+            return parse_arguments(command, args)
+        except ValueError as error:
+            self.die(parse_error(command, str(error)))
 
     def cmd_projects(self):
         """* marks the project other commands would use now, however it was chosen."""
@@ -196,16 +356,14 @@ class HiHiveCLI:
             puts(f"{marker} {harness['name']}")
 
     def cmd_start(self, args):
-        label = self.take_named_arg(args, "--label")
+        args, options = self._parse('start', args)
+        label = options.get('--label')
         project = self.project()
         if not project["harnesses"]:
             self.die(NO_HARNESS)
-        harness = self.resolve_harness_name(self.take_named_arg(args, "--harness"), project["harnesses"])
-        if "-p" in args:
-            index = args.index("-p")
-            if index + 1 >= len(args):
-                self.die("Missing prompt after -p")
-            body = {"prompt": args[index + 1], "label": label, "project_id": project["id"]}
+        harness = self.resolve_harness_name(options.get('--harness'), project["harnesses"])
+        if '-p' in options:
+            body = {"prompt": options['-p'], "label": label, "project_id": project["id"]}
             if harness:
                 body["harness"] = harness
             puts(self.post("/api/tasks", body)["id"])
@@ -223,8 +381,9 @@ class HiHiveCLI:
     def cmd_import(self, args):
         if self.agent_token:
             self.die('Session import is available only to the user, not agent tokens.')
-        label = self.take_named_arg(args, '--label')
-        harness_name = self.take_named_arg(args, '--harness')
+        args, options = self._parse('import', args)
+        label = options.get('--label')
+        harness_name = options.get('--harness')
         if len(args) != 1 or not harness_name:
             self.die('Usage: hihive import <session-id> --harness NAME [--label LABEL]')
         project = self.project()
@@ -254,9 +413,10 @@ class HiHiveCLI:
                  f"{truncate(self.task_display_label(task), 50)}{elapsed}")
 
     def cmd_results(self, args):
-        no_pager = _remove(args, "--no-pager")
-        show_all = _remove(args, "--all")
-        limit_raw = self.take_named_arg(args, "--limit")
+        args, options = self._parse('results', args)
+        no_pager = options.get('--no-pager', False)
+        show_all = options.get('--all', False)
+        limit_raw = options.get('--limit')
         limit = None if show_all else (_to_int(limit_raw) if limit_raw else 20)
         if limit is not None and limit <= 0:
             limit = None
@@ -305,18 +465,9 @@ class HiHiveCLI:
             render()
 
     def cmd_show(self, args):
-        mode = "output"
-        no_header = False
-        remaining = []
-        for arg in args:
-            if arg in ("--review", "--followup", "--full"):
-                mode = arg[2:]
-            elif arg == "--no-header":
-                no_header = True
-            elif arg.startswith("-"):
-                self.die(f"Unknown flag: {arg}")
-            else:
-                remaining.append(arg)
+        remaining, options = self._parse('show', args)
+        mode = next((flag[2:] for flag in ('--review', '--followup', '--full') if flag in options), 'output')
+        no_header = options.get('--no-header', False)
         if not remaining:
             self.die("Usage: hihive show <id> [--review|--followup|--full] [--no-header]")
         task_id = self.resolve_task_id(remaining[0])
@@ -349,6 +500,7 @@ class HiHiveCLI:
             print_messages([m for m in messages if m.get("delivery") != "scheduled"])
 
     def cmd_wait(self, args):
+        args, _ = self._parse('wait', args)
         if not args:
             self.die("Usage: hihive wait <id>")
         task_id = self.resolve_task_id(args[0])
@@ -363,6 +515,7 @@ class HiHiveCLI:
         raise Exit(0 if task["status"] == "completed" else 1)
 
     def cmd_label(self, args):
+        args, _ = self._parse('label', args)
         if len(args) < 2:
             self.die('Usage: hihive label <id> "new label"')
         task_id = self.resolve_task_id(args.pop(0))
@@ -370,7 +523,8 @@ class HiHiveCLI:
         puts(f"Changed label for {short_id(task_id)}: {result['label']}")
 
     def cmd_followup(self, args):
-        if _remove(args, "--cancel"):
+        args, options = self._parse('followup', args)
+        if options.get('--cancel'):
             if not args:
                 self.die("Usage: hihive followup <id> --cancel")
             task_id = self.resolve_task_id(args[0])
@@ -378,8 +532,8 @@ class HiHiveCLI:
             puts(f"Requested stop of the active conversation run for {short_id(task_id)}")
             return
 
-        wait = _remove(args, "--wait")
-        confirmed = _remove(args, "--confirm-session-ownership")
+        wait = options.get('--wait', False)
+        confirmed = options.get('--confirm-session-ownership', False)
         if len(args) < 2:
             self.die('Usage: hihive followup <id> "message" [--wait]')
         task_id = self.resolve_task_id(args.pop(0))
@@ -415,6 +569,7 @@ class HiHiveCLI:
                 return
 
     def cmd_cancel(self, args):
+        args, _ = self._parse('cancel', args)
         if not args:
             self.die("Usage: hihive cancel <id>")
         task_id = self.resolve_task_id(args[0])
@@ -422,7 +577,8 @@ class HiHiveCLI:
         puts(f"Cancelled {short_id(task_id)}")
 
     def cmd_retry(self, args):
-        harness_name = self.take_named_arg(args, "--harness")
+        args, options = self._parse('retry', args)
+        harness_name = options.get('--harness')
         if not args:
             self.die("Usage: hihive retry <id> [--harness NAME]")
         task_id = self.resolve_task_id(args[0])
@@ -432,8 +588,9 @@ class HiHiveCLI:
         puts(f"Retried {short_id(task_id)}")
 
     def cmd_fork(self, args):
-        confirmed = _remove(args, "--confirm-session-ownership")
-        label = self.take_named_arg(args, "--label")
+        args, options = self._parse('fork', args)
+        confirmed = options.get('--confirm-session-ownership', False)
+        label = options.get('--label')
         if len(args) < 2:
             self.die('Usage: hihive fork <id> "prompt" [--label LABEL]')
         task_id = self.resolve_task_id(args.pop(0))
@@ -526,17 +683,6 @@ class HiHiveCLI:
         time.sleep(seconds)
 
     # --- Resolution ---
-
-    def take_named_arg(self, args, name):
-        """Remove "--name VALUE" from args and return VALUE, or None if absent."""
-        if name not in args:
-            return None
-        index = args.index(name)
-        value = args[index + 1] if index + 1 < len(args) else None
-        if value is None or value.startswith("-"):
-            self.die(f"Missing value after {name}")
-        del args[index:index + 2]
-        return value
 
     def resolve_task_id(self, prefix):
         """A named project (--project or $HIVE_PROJECT) limits the task to that project."""
@@ -894,6 +1040,22 @@ def health():
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     try:
+        if argv and argv[0] in ('serve', 'health', 'setup-harnesses', 'service'):
+            command = argv[0]
+            help_name = ' '.join(argv[:-1])
+            if argv[-1:] == ['--help'] and help_name in COMMAND_USAGE:
+                print_command_help(help_name)
+                return
+            try:
+                positional, options = parse_arguments(command, argv[1:], allow_project=False)
+            except ValueError as error:
+                action = f'{command} {argv[1]}' if command == 'service' and len(argv) > 1 else command
+                raise SystemExit(parse_error(action if action in COMMAND_USAGE else command, str(error))) from None
+            argv = [argv[0], *positional]
+            for option, value in options.items():
+                argv.append(option)
+                if value is not True:
+                    argv.append(value)
         if argv and argv[0] == "serve":
             serve(argv[1:])
         elif argv and argv[0] == "health":
