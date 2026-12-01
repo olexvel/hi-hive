@@ -1144,8 +1144,8 @@ function resultHarnessHtml(harnessId) {
   const icon = (harness.icon || '').trim();
   const custom = icon && icon !== '◆';
   const glyph = custom ? `<span class="harness-glyph" aria-hidden="true">${esc(icon)}</span>` : '';
-  const dot = `<span class="harness-dot" style="--harness-accent:${swatch || 'var(--text-muted)'}" aria-hidden="true"></span>`;
-  return `<span class="harness-name${custom ? ' has-glyph' : ''}" title="Harness: ${title}">${glyph}${dot}<span class="harness-name-text">${esc(name)}</span></span>`;
+  const dot = '<span class="harness-dot" aria-hidden="true"></span>';
+  return `<span class="harness-name${custom ? ' has-glyph' : ''}" style="--harness-accent:${swatch || 'var(--text-muted)'}" title="Harness: ${title}">${glyph}${dot}<span class="harness-name-text">${esc(name)}</span></span>`;
 }
 
 function messageCountHtml(count) {
