@@ -343,7 +343,8 @@ class PoolManager:
             if snapshot["interrupted"]:
                 raise HiveError("This session changed while Hive was interrupted, so Hive will not continue it. Check the session, then delete this task and import it again.") from None
             raise
-        current.update(executable or {})
+        if "executable" in source:
+            current.update(executable or {})
         current.update(cwd=cwd, harness_id=snapshot["harness_id"], command=harness["command"], args=args,
                        kind=harness["type"])
         if current != source:
@@ -1486,7 +1487,7 @@ class PoolManager:
             # Every start of an agent passes here (first run, retry, continue, follow-up, review),
             # so this one check keeps a project on its own harnesses.
             self._require_available(harness, self._projects[task["project_id"]])
-            command = task["imported_source"]["executable"] if task.get("imported_source") else harness["command"]
+            command = (task.get("imported_source") or {}).get("executable", harness["command"])
             protocol = protocol_for(harness["type"])
             if task.get("imported_source") and harness["type"] == "pi":
                 protocol.resume_path = task["imported_source"]["path"]
