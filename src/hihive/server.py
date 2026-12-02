@@ -19,6 +19,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
+import uvicorn
 
 from . import HiveError
 from .diagnostics import redact
@@ -71,6 +72,18 @@ class HttpError(Exception):
 
 def error(status, message):
     return JSONResponse({"error": message}, status_code=status)
+
+
+class HiveUvicornServer(uvicorn.Server):
+    """Close long-lived presence streams before Uvicorn drains requests."""
+
+    def __init__(self, config, presence):
+        super().__init__(config)
+        self._presence = presence
+
+    async def shutdown(self, sockets=None):
+        self._presence.shutdown()
+        await super().shutdown(sockets=sockets)
 
 
 class PresenceStreamingResponse(StreamingResponse):
@@ -343,14 +356,19 @@ def create_app(pool, token, manage_pool=True):
             return error(403, "A logged-in browser is required")
         connection = pool.browser_presence.connect()
         if connection is None:
+            if pool.browser_presence.shutting_down():
+                async def retry_after_shutdown():
+                    yield "retry: 1000\n\n"
+                return StreamingResponse(retry_after_shutdown(), media_type="text/event-stream", headers=NO_CACHE)
             return error(429, "Too many browser connections")
 
         async def events():
             try:
                 yield "event: connected\ndata: {}\n\n"
-                while True:
+                while not pool.browser_presence.shutting_down():
                     await asyncio.sleep(0.5)
-                    yield ": heartbeat\n\n"
+                    if not pool.browser_presence.shutting_down():
+                        yield ": heartbeat\n\n"
             finally:
                 pool.browser_presence.disconnect(connection)
 

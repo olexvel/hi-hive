@@ -173,6 +173,7 @@ class PoolManager:
         threading.Thread(target=self._backfill_task_costs, name="cost-backfill", daemon=True).start()
 
     def stop(self):
+        self.browser_presence.shutdown()
         self._running = False
         if self._monitor_thread:
             self._monitor_thread.join(5)

@@ -910,7 +910,7 @@ def serve(args):
     import uvicorn
 
     from .pool import PoolManager
-    from .server import create_app
+    from .server import HiveUvicornServer, create_app
 
     if shell_env:
         from .shell_env import adopt_login_shell_env
@@ -931,7 +931,8 @@ def serve(args):
     print("Keep this terminal open. Closing it or pressing Ctrl-C stops hi-hive.", flush=True)
     print("To open it, run in another terminal:  hihive open", flush=True)
     print("To run it in the background instead: press Ctrl-C, then run  hihive service install", flush=True)
-    uvicorn.run(create_app(pool, token), host="127.0.0.1", port=port, log_level="warning")
+    config = uvicorn.Config(create_app(pool, token), host="127.0.0.1", port=port, log_level="warning")
+    HiveUvicornServer(config, pool.browser_presence).run()
 
 
 def _coding_agent_line(agent, result):

@@ -35,11 +35,12 @@ class BrowserPresence:
     def __init__(self):
         self._lock = threading.Lock()
         self._connections = set()
+        self._shutting_down = threading.Event()
 
     def connect(self):
         connection = object()
         with self._lock:
-            if len(self._connections) >= MAX_BROWSER_CONNECTIONS:
+            if self._shutting_down.is_set() or len(self._connections) >= MAX_BROWSER_CONNECTIONS:
                 return None
             self._connections.add(connection)
         return connection
@@ -51,6 +52,14 @@ class BrowserPresence:
     def present(self):
         with self._lock:
             return bool(self._connections)
+
+    def shutdown(self):
+        self._shutting_down.set()
+        with self._lock:
+            self._connections.clear()
+
+    def shutting_down(self):
+        return self._shutting_down.is_set()
 
 
 def _tone(volume):
