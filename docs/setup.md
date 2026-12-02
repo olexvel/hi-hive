@@ -108,3 +108,9 @@ cd hi-hive
 uv tool install --editable .   # the hihive command runs your checkout
 ./tests/run                     # Python and UI tests
 ```
+
+Server sound presence follows authenticated browser streaming connections.
+An abrupt network loss may take a short time to appear as a disconnected stream.
+The server uses `afplay` on macOS and tries `pw-play`, `paplay`, then `aplay` on Linux.
+A launchd or systemd user service needs access to a working audio session and output device.
+A headless host or a host without a supported player may not be able to play sounds.

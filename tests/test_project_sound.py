@@ -25,7 +25,7 @@ def advance_quiet(pool, clock):
         pool._tick_project_sounds()
 
 
-def test_project_sound_cycles_are_stable_and_one_claim(test_dir, monkeypatch):
+def test_project_sound_cycles_are_stable_and_server_owned(test_dir, monkeypatch):
     clock = [100.0]
     monkeypatch.setattr("hihive.pool.time.monotonic", lambda: clock[0])
     pool = make_pool(test_dir)
@@ -44,10 +44,10 @@ def test_project_sound_cycles_are_stable_and_one_claim(test_dir, monkeypatch):
     with pool._lock:
         clock[0] += 0.2
         pool._tick_project_sounds()
-    assert pool.state()["project_sounds"][project] == {"enabled": True, "event_id": 1, "claimable": True}
+    assert pool.state()["project_sounds"][project] == {"enabled": True, "event_id": 1, "claimable": False}
     with ThreadPoolExecutor(max_workers=8) as workers:
         claims = list(workers.map(lambda _: pool.claim_project_sound(project, 1), range(20)))
-    assert claims.count(True) == 1
+    assert not any(claims)
     second = pool.add_task("more", project_id=project)
     with pool._lock:
         pool._tasks[second]["status"] = "failed"
@@ -195,7 +195,7 @@ def test_disable_and_restart_never_replay_an_unclaimed_event(test_dir, monkeypat
         pool._tasks[task]["status"] = "completed"
         pool._bump_version()
     advance_quiet(pool, clock)
-    assert pool._sound_state(project)["claimable"]
+    assert not pool._sound_state(project)["claimable"]
     pool.set_project_sound(project, False)
     assert not pool.claim_project_sound(project, 1)
     pool.set_project_sound(project, True)
@@ -256,10 +256,142 @@ def test_quiet_event_storage_failure_never_claims_and_retries(test_dir, monkeypa
     monkeypatch.setattr(pool_module, "_write_json_atomic", write)
     with pool._lock:
         pool._tick_project_sounds()
-    assert pool.state()["project_sounds"][project] == {"enabled": True, "event_id": 1, "claimable": True}
-    assert pool.claim_project_sound(project, 1)
+    assert pool.state()["project_sounds"][project] == {"enabled": True, "event_id": 1, "claimable": False}
     assert not pool.claim_project_sound(project, 1)
     assert make_pool(test_dir).state()["project_sounds"][project] == {"enabled": True, "event_id": 1, "claimable": False}
+
+
+def test_server_sound_requires_a_browser_and_consumes_suppressed_events(test_dir, monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr("hihive.pool.time.monotonic", lambda: clock[0])
+    pool = make_pool(test_dir)
+    project = next(iter(pool._projects))
+    calls = []
+    monkeypatch.setattr(pool._sound_player, "submit", lambda valid: calls.append(pool.sound_volume()) if valid() else None)
+    pool.set_project_sound(project, True)
+    def cycle():
+        task = pool.add_task("work", project_id=project)
+        with pool._lock:
+            pool._tasks[task]["status"] = "completed"
+            pool._bump_version()
+        advance_quiet(pool, clock)
+    cycle()
+    assert calls == []
+    assert pool._sound_state(project)["event_id"] == 1
+    one = pool.browser_presence.connect()
+    two = pool.browser_presence.connect()
+    cycle()
+    assert calls == [60]
+    pool.browser_presence.disconnect(one)
+    assert pool.browser_presence.present()
+    pool.set_sound_volume(80)
+    cycle()
+    assert calls == [60, 80]
+    pool.browser_presence.disconnect(two)
+    cycle()
+    assert calls == [60, 80]
+    assert pool._sound_state(project)["event_id"] == 4
+    restored = make_pool(test_dir)
+    assert restored.sound_volume() == 80
+    assert restored._sound_state(project)["event_id"] == 4
+    restored.browser_presence.connect()
+    advance_quiet(restored, clock)
+    assert restored._sound_state(project)["event_id"] == 4
+
+
+def test_failed_playback_is_not_retried_by_polling_or_restart(test_dir, monkeypatch):
+    from hihive import sound
+    clock = [30.0]
+    monkeypatch.setattr("hihive.pool.time.monotonic", lambda: clock[0])
+    pool = make_pool(test_dir)
+    project = next(iter(pool._projects))
+    pool.browser_presence.connect()
+    attempts = []
+    def fail(valid):
+        assert valid()
+        attempts.append(True)
+        pool._record_sound_result(sound.FAILED)
+    monkeypatch.setattr(pool._sound_player, "submit", fail)
+    pool.set_project_sound(project, True)
+    task = pool.add_task("work", project_id=project)
+    with pool._lock:
+        pool._tasks[task]["status"] = "completed"
+        pool._bump_version()
+    advance_quiet(pool, clock)
+    assert attempts == [True]
+    assert pool.state()["server_sound"]["reason"] == "play_failed"
+    for _ in range(5):
+        advance_quiet(pool, clock)
+    assert attempts == [True]
+    restored = make_pool(test_dir)
+    restored.browser_presence.connect()
+    advance_quiet(restored, clock)
+    assert restored._sound_state(project)["event_id"] == 1
+    assert not restored._sound_state(project)["claimable"]
+
+
+def test_queued_event_is_invalid_after_bell_disabled_or_work_resumes(test_dir, monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr("hihive.pool.time.monotonic", lambda: clock[0])
+    pool = make_pool(test_dir)
+    project = next(iter(pool._projects))
+    pool.browser_presence.connect()
+    predicates = []
+    monkeypatch.setattr(pool._sound_player, "submit", lambda valid: predicates.append(valid))
+    pool.set_project_sound(project, True)
+    task = pool.add_task("work", project_id=project)
+    with pool._lock:
+        pool._tasks[task]["status"] = "completed"
+        pool._bump_version()
+    advance_quiet(pool, clock)
+    assert len(predicates) == 1 and predicates[0]()
+    pool.set_project_sound(project, False)
+    assert not predicates[0]()
+    pool.set_project_sound(project, True)
+    another = pool.add_task("work again", project_id=project)
+    with pool._lock:
+        pool._tasks[another]["status"] = "completed"
+        pool._bump_version()
+    advance_quiet(pool, clock)
+    assert len(predicates) == 2 and predicates[1]()
+    pool.add_task("new work", project_id=project)
+    assert not predicates[1]()
+
+
+def test_global_volume_save_failure_rolls_back(test_dir, monkeypatch):
+    from hihive import HiveError, pool as pool_module
+    pool = make_pool(test_dir)
+    write = pool_module._write_json_atomic
+    def fail(*_args):
+        raise OSError("storage unavailable")
+    monkeypatch.setattr(pool_module, "_write_json_atomic", fail)
+    with pytest.raises(HiveError, match="Volume was not saved"):
+        pool.set_sound_volume(80)
+    assert pool.sound_volume() == 60
+    monkeypatch.setattr(pool_module, "_write_json_atomic", write)
+    assert pool.set_sound_volume(80) == 80
+    assert make_pool(test_dir).sound_volume() == 80
+
+
+def test_server_sound_volume_and_test_result_are_global(test_dir, monkeypatch):
+    from hihive import HiveError, sound
+    pool = make_pool(test_dir)
+    for value in (0, 5, 11, 101, True, "60"):
+        with pytest.raises(HiveError):
+            pool.set_sound_volume(value)
+    assert pool.test_server_sound(60)["reason"] == "not_present"
+    pool.browser_presence.connect()
+    monkeypatch.setattr(pool._sound_player, "available", lambda: True)
+    monkeypatch.setattr(pool._sound_player, "test", lambda volume: sound.FAILED)
+    result = pool.test_server_sound(70)
+    assert result == {"ok": False, "reason": "play_failed", "message": sound.FAILED[1]}
+    assert pool.state()["server_sound"] == {"volume": 60, "available": False,
+                                             "reason": "play_failed", "message": sound.FAILED[1]}
+    assert pool.sound_volume() == 60  # Testing does not save.
+    monkeypatch.setattr(pool._sound_player, "test", lambda volume: None)
+    assert pool.test_server_sound(70)["ok"]
+    assert pool.state()["server_sound"]["available"]
+    assert pool.state()["server_sound"]["reason"] is None
 
 
 def test_sound_routes_are_full_user_only(test_dir):

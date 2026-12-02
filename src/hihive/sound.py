@@ -1,0 +1,199 @@
+"""Bounded, shell-free playback on the machine running Hive."""
+
+import io
+import math
+import os
+import queue
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import wave
+
+
+PLAYER_TIMEOUT = 2.5
+MAX_PENDING_SOUNDS = 64
+MAX_BROWSER_CONNECTIONS = 128
+UNAVAILABLE = ("no_player", None)
+FAILED = ("play_failed", "the audio player could not use an output device")
+BUSY = ("busy", "the sound player is busy")
+NO_BROWSER = ("not_present", "this browser is not connected")
+SUPPRESSED = object()
+
+
+class BrowserPresence:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._connections = set()
+
+    def connect(self):
+        connection = object()
+        with self._lock:
+            if len(self._connections) >= MAX_BROWSER_CONNECTIONS:
+                return None
+            self._connections.add(connection)
+        return connection
+
+    def disconnect(self, connection):
+        with self._lock:
+            self._connections.discard(connection)
+
+    def present(self):
+        with self._lock:
+            return bool(self._connections)
+
+
+def _tone(volume):
+    rate = 22050
+    samples = int(rate * 0.22)
+    amplitude = int(12000 * volume / 100)
+    frames = bytearray()
+    for i in range(samples):
+        envelope = min(1.0, i / (rate * 0.015), (samples - i) / (rate * 0.06))
+        frames.extend(struct.pack("<h", int(amplitude * envelope * math.sin(2 * math.pi * 660 * i / rate))))
+    output = io.BytesIO()
+    with wave.open(output, "wb") as sound:
+        sound.setnchannels(1)
+        sound.setsampwidth(2)
+        sound.setframerate(rate)
+        sound.writeframes(frames)
+    return output.getvalue()
+
+
+def _players():
+    if sys.platform == "darwin":
+        names = ("afplay",)
+    elif sys.platform.startswith("linux"):
+        names = ("pw-play", "paplay", "aplay")
+    else:
+        return []
+    return [(name, path) for name in names if (path := shutil.which(name))]
+
+
+class SoundPlayer:
+    """One worker serializes automatic sounds; test playback never overlaps it."""
+
+    def __init__(self, on_result, browser_present, get_volume):
+        self._on_result = on_result
+        self._browser_present = browser_present
+        self._get_volume = get_volume
+        self._queue = queue.Queue(maxsize=MAX_PENDING_SOUNDS)
+        self._play_lock = threading.Lock()
+        self._worker_lock = threading.Lock()
+        self._stopping = threading.Event()
+        self._worker = None
+
+    def available(self):
+        # Executable availability does not guarantee an audio device or session.
+        return bool(_players())
+
+    def submit(self, event_valid):
+        if self._stopping.is_set():
+            self._on_result(BUSY)
+            return False
+        try:
+            self._queue.put_nowait(event_valid)
+        except queue.Full:
+            self._on_result(BUSY)
+            return False
+        with self._worker_lock:
+            if self._worker is None:
+                self._worker = threading.Thread(target=self._run, name="hive-sound", daemon=True)
+                try:
+                    self._worker.start()
+                except RuntimeError:
+                    self._worker = None
+                    while True:
+                        try:
+                            self._queue.get_nowait()
+                            self._queue.task_done()
+                        except queue.Empty:
+                            break
+                    self._on_result(FAILED)
+                    return False
+        return True
+
+    def test(self, volume):
+        if self._stopping.is_set() or not self._queue.empty() or not self._play_lock.acquire(blocking=False):
+            return BUSY
+        try:
+            result = self._play(volume, self._browser_present)
+            return NO_BROWSER if result is SUPPRESSED else result
+        finally:
+            self._play_lock.release()
+
+    def close(self):
+        self._stopping.set()
+        if self._worker:
+            self._worker.join(PLAYER_TIMEOUT + 1)
+
+    def _run(self):
+        while not self._stopping.is_set():
+            try:
+                event_valid = self._queue.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            try:
+                if self._stopping.is_set():
+                    continue
+                with self._play_lock:
+                    error = self._play(self._get_volume(), lambda: event_valid() and self._browser_present())
+                if error is not SUPPRESSED:
+                    self._on_result(error)
+            finally:
+                self._queue.task_done()
+
+    @staticmethod
+    def _play(volume, browser_present):
+        if not browser_present():
+            return SUPPRESSED
+        players = _players()
+        if not players:
+            return UNAVAILABLE
+        path = None
+        try:
+            fd, path = tempfile.mkstemp(prefix="hive-sound-", suffix=".wav")
+            with os.fdopen(fd, "wb") as file:
+                file.write(_tone(volume))
+            deadline = time.monotonic() + PLAYER_TIMEOUT
+            for name, executable in players:
+                if not browser_present():
+                    return SUPPRESSED
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                argv = [executable, "-q", path] if name == "aplay" else [executable, path]
+                process = None
+                try:
+                    process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                               stderr=subprocess.DEVNULL, start_new_session=True)
+                    if process.wait(timeout=remaining) == 0:
+                        return None
+                except subprocess.TimeoutExpired:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except OSError:
+                        pass
+                    try:
+                        process.wait(timeout=0.25)
+                    except (OSError, subprocess.TimeoutExpired):
+                        pass
+                except OSError:
+                    if process is not None:
+                        try:
+                            os.killpg(process.pid, signal.SIGKILL)
+                        except OSError:
+                            pass
+            return FAILED
+        except OSError:
+            return FAILED
+        finally:
+            if path:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass

@@ -21,6 +21,7 @@ from . import HiveError
 from . import messages as tm
 from . import output_actions
 from . import projects as pj
+from . import sound
 from .diagnostics import redact
 from .harness import adapter_for
 from .protocol import IDLE_BACKGROUND, protocol_for
@@ -138,6 +139,10 @@ class PoolManager:
         self._default_harness = None
         self._projects = {}
         self._project_sounds = {}
+        self._sound_volume = 60
+        self._sound_last_failure = None
+        self.browser_presence = sound.BrowserPresence()
+        self._sound_player = sound.SoundPlayer(self._record_sound_result, self.browser_presence.present, self.sound_volume)
         self._review_sections = {}
         self._templates = {}
         self._output_actions = []
@@ -185,6 +190,7 @@ class PoolManager:
             runner.close("Server shutdown")
         for runner in runners:
             runner.join()
+        self._sound_player.close()
         with self._lock:
             self._agent_tokens.revoke_all()
             self._poll_live_runners()
@@ -630,6 +636,7 @@ class PoolManager:
                                                and not self._sleep_preventer_disabled),
                 "sleep_prevention_requirement": self._sleep_prevention_requirement(),
                 "show_task_cost": self._show_task_cost,
+                "sound_volume": self._sound_volume,
                 "projects": [self._project_summary(p) for p in self._projects.values()],
                 "harnesses": [{**h, "session_import_supported": session_import.native_harness(h)} for h in self._harnesses],
                 "harness_types": HARNESS_TYPES,
@@ -1008,6 +1015,62 @@ class PoolManager:
 
     # --- Project quiet sound ---
 
+    @staticmethod
+    def _valid_sound_volume(volume):
+        return isinstance(volume, int) and not isinstance(volume, bool) and 10 <= volume <= 100 and volume % 10 == 0
+
+    def sound_volume(self):
+        with self._lock:
+            return self._sound_volume
+
+    def set_sound_volume(self, volume):
+        if not self._valid_sound_volume(volume):
+            raise HiveError("Volume must be 10 to 100 in steps of 10")
+        with self._lock:
+            previous = self._sound_volume
+            self._sound_volume = volume
+            self.version += 1
+            try:
+                self._save_state(strict=True)
+            except HiveError:
+                self._sound_volume = previous
+                self.version += 1
+                raise HiveError("Volume was not saved") from None
+            return volume
+
+    def _record_sound_result(self, result):
+        if result and result[0] == "busy":
+            result = ("play_failed", "the sound queue is full")
+        with self._lock:
+            self._sound_last_failure = result
+            self._bump_version()
+
+    def test_server_sound(self, volume):
+        if not self._valid_sound_volume(volume):
+            raise HiveError("Volume must be 10 to 100 in steps of 10")
+        if not self.browser_presence.present():
+            result = sound.NO_BROWSER
+        else:
+            result = self._sound_player.test(volume)
+        if result is None or result[0] in ("no_player", "play_failed"):
+            self._record_sound_result(result)
+        return {"ok": result is None, "reason": result[0] if result else None,
+                "message": result[1] if result else None}
+
+    def _server_sound_state(self):
+        failure = self._sound_last_failure
+        if failure is None and not self._sound_player.available():
+            failure = sound.UNAVAILABLE
+        return {"volume": self._sound_volume, "available": failure is None,
+                "reason": failure[0] if failure else None, "message": failure[1] if failure else None}
+
+    def _sound_event_valid(self, project_id, event_id):
+        with self._lock:
+            state = self._project_sounds.get(project_id)
+            return bool(state and project_id in self._projects and state["enabled"]
+                        and state["event_id"] == event_id and not state["busy_seen"]
+                        and not self._project_busy(project_id))
+
     def _sound_state(self, project_id):
         return self._project_sounds.setdefault(project_id, {"enabled": False, "event_id": 0,
                                         "claimable": False, "busy_seen": False, "quiet_since": None})
@@ -1060,7 +1123,12 @@ class PoolManager:
                 except HiveError:
                     state["event_id"] -= 1
                     continue
-                state.update(claimable=True, busy_seen=False, quiet_since=None)
+                # Persist the generation first; suppressed or failed sounds are never retried.
+                state.update(claimable=False, busy_seen=False, quiet_since=None)
+                if self.browser_presence.present():
+                    event_id = state["event_id"]
+                    self._sound_player.submit(lambda project_id=project_id, event_id=event_id:
+                                              self._sound_event_valid(project_id, event_id))
 
     def set_project_sound(self, project_id, enabled):
         if not isinstance(enabled, bool):
@@ -1091,17 +1159,8 @@ class PoolManager:
             if project_id not in self._projects:
                 return None
             self._poll_live_runners()
-            state = self._sound_state(project_id)
-            if not state["enabled"] or not state["claimable"] or state["event_id"] != event_id:
-                return False
-            if self._project_busy(project_id):
-                if self._project_busy(project_id, include_cleanup=False):
-                    self._note_project_busy(project_id)
-                    self._bump_version()
-                return False
-            state["claimable"] = False
-            self._bump_version()
-            return True
+            # Compatibility for already-open older tabs: server playback owns events.
+            return False
 
     # --- Persistence ---
 
@@ -1121,6 +1180,7 @@ class PoolManager:
         data = {
             "schema_version": SCHEMA_VERSION,
             "projects": self._projects,
+            "sound_volume": self._sound_volume,
             "project_sounds": {key: {"enabled": bool(value["enabled"]), "event_id": value["event_id"]}
                                for key, value in self._project_sounds.items() if key in self._projects},
             "tasks": {task_id: _persist_task(task) for task_id, task in self._tasks.items()},
@@ -1194,6 +1254,10 @@ class PoolManager:
         if raw.get("schema_version") != SCHEMA_VERSION:
             raise HiveError(f"Unsupported state schema {raw.get('schema_version')}; "
                             f"only schema_version {SCHEMA_VERSION} state files can be loaded")
+        volume = raw.get("sound_volume", 60)
+        if not self._valid_sound_volume(volume):
+            raise HiveError("Invalid stored sound volume")
+        self._sound_volume = volume
         for key, project in (raw.get("projects") or {}).items():
             record = pj.project_record(**{"id": key, **{k: project.get(k) for k in PROJECT_FIELDS if k != "id"}})
             self._projects[record["id"]] = record
@@ -1312,6 +1376,7 @@ class PoolManager:
             "version": self.version,
             "instance": self._instance_id,
             "paused": self._paused,
+            "server_sound": self._server_sound_state(),
             "project_sounds": {key: {"enabled": bool(self._sound_state(key)["enabled"]),
                                        "event_id": self._sound_state(key)["event_id"],
                                        "claimable": self._sound_state(key)["claimable"]}
