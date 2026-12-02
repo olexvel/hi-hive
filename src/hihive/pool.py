@@ -1060,7 +1060,7 @@ class PoolManager:
     def _server_sound_state(self):
         failure = self._sound_last_failure
         if failure is None and not self._sound_player.available():
-            failure = sound.UNAVAILABLE
+            failure = sound.unavailable()
         return {"volume": self._sound_volume, "available": failure is None,
                 "reason": failure[0] if failure else None, "message": failure[1] if failure else None}
 

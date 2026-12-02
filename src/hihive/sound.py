@@ -18,11 +18,17 @@ import wave
 PLAYER_TIMEOUT = 2.5
 MAX_PENDING_SOUNDS = 64
 MAX_BROWSER_CONNECTIONS = 128
-UNAVAILABLE = ("no_player", None)
 FAILED = ("play_failed", "the audio player could not use an output device")
 BUSY = ("busy", "the sound player is busy")
 NO_BROWSER = ("not_present", "this browser is not connected")
 SUPPRESSED = object()
+
+
+def unavailable():
+    message = "no audio player found"
+    if sys.platform.startswith("linux"):
+        message += "; install pw-play, paplay or aplay"
+    return ("no_player", message)
 
 
 class BrowserPresence:
@@ -189,7 +195,7 @@ class SoundPlayer:
             return SUPPRESSED
         players = _players()
         if not players:
-            return UNAVAILABLE
+            return unavailable()
         path = None
         try:
             fd, path = tempfile.mkstemp(prefix="hive-sound-", suffix=".wav")

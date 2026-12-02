@@ -137,8 +137,8 @@ let lastSoundFailure = null;
 
 function soundWarning(reason, message) {
   if (reason === 'not_present') return 'Bells are paused because this browser lost its connection to Hive. Reload the page.';
-  if (reason === 'no_player') return 'Sound could not play: no audio player found. Install pw-play, paplay or aplay, then test again.';
-  const detail = String(message || 'the audio player could not use an output device').replace(/[.]+$/, '');
+  const fallback = reason === 'no_player' ? 'no audio player found' : 'the audio player could not use an output device';
+  const detail = String(message || fallback).replace(/[.]+$/, '');
   return `Sound could not play: ${detail}.`;
 }
 
@@ -724,8 +724,7 @@ async function poll() {
         soundStatus(currentProject()?.id, 'Sound could not play.', true);
       }
       lastSoundFailure = failure;
-      if (!failure && soundSettingsNotice && soundSettingsNotice !== 'Test sound playing.') soundSettingsNotice = '';
-      renderSoundSettings();
+      if (!failure && soundSettingsNotice.startsWith('Sound could not play:')) soundSettingsNotice = '';
     }
     if (!hasLoadedState || data.version !== state.version || data.instance !== state.instance) {
       trackUnreadReplies(data);
@@ -734,6 +733,7 @@ async function poll() {
       hasLoadedState = true;
       stateChanged = true;
       renderProjectSound();
+      renderSoundSettings();
       updateProjectMenuIndicators();
     }
   } catch (e) {

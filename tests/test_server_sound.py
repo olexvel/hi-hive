@@ -97,7 +97,11 @@ def test_player_selection_for_supported_and_headless_platforms(monkeypatch):
     monkeypatch.setattr(sound.sys, "platform", "linux")
     assert [name for name, _ in sound._players()] == ["pw-play", "paplay", "aplay"]
     monkeypatch.setattr(sound, "_trusted_player", lambda path: None)
-    assert sound.SoundPlayer._play(60, lambda: True) == sound.UNAVAILABLE
+    assert sound.SoundPlayer._play(60, lambda: True) == ('no_player', 'no audio player found; install pw-play, paplay or aplay')
+    monkeypatch.setattr(sound.sys, 'platform', 'darwin')
+    assert sound.SoundPlayer._play(60, lambda: True) == ('no_player', 'no audio player found')
+    monkeypatch.setattr(sound.sys, 'platform', 'win32')
+    assert sound.unavailable() == ('no_player', 'no audio player found')
 
 
 def test_player_path_requires_safe_root_owned_binary_and_ancestors(monkeypatch):

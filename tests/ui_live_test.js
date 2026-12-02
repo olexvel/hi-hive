@@ -387,6 +387,14 @@ test('presence warning appears after timeout and clears on reconnection', () => 
   assert.equal(document.getElementById('cfg-sound-status').textContent, '');
 });
 
+test('sound warnings use the server message without guessing platform', () => {
+  const { context } = client();
+  context.message = 'no audio player found; install pw-play, paplay or aplay';
+  assert.equal(vm.runInContext("soundWarning('no_player', message)", context), 'Sound could not play: no audio player found; install pw-play, paplay or aplay.');
+  context.message = 'no audio player found';
+  assert.equal(vm.runInContext("soundWarning('no_player', message)", context), 'Sound could not play: no audio player found.');
+});
+
 test('settings sound test sends the unsaved slider value', async () => {
   const { context, document } = client();
   document.getElementById('cfg-bell-volume').value = '80';
@@ -394,6 +402,18 @@ test('settings sound test sends the unsaved slider value', async () => {
   context.poll = async () => true;
   await vm.runInContext('testSettingsSound()', context);
   assert.equal(document.getElementById('cfg-sound-status').textContent, 'Test sound playing.');
+});
+
+test('poll updates open sound settings for playback failure and recovery', async () => {
+  const { context, document } = client();
+  vm.runInContext("configCache={projects:[{id:'p',name:'Project'}]}; currentProjectId='p'; state={instance:'i',version:1}; fullState={instance:'i',version:1,project_sounds:{p:{enabled:true}},server_sound:{available:true},queue:[],workers:[],results:[]}; hasLoadedState=true; soundConnected=true", context);
+  context.render = () => {}; context.scheduleDeepSearch = () => {};
+  context.fetch = async () => ({ok:true,json:async () => ({instance:'i',version:2,project_sounds:{p:{enabled:true}},server_sound:{available:false,reason:'no_player'},queue:[],workers:[],results:[]})});
+  await vm.runInContext('originalPoll()', context);
+  assert.match(document.getElementById('cfg-sound-status').textContent, /no audio player found/);
+  context.fetch = async () => ({ok:true,json:async () => ({instance:'i',version:3,project_sounds:{p:{enabled:true}},server_sound:{available:true,reason:null},queue:[],workers:[],results:[]})});
+  await vm.runInContext('originalPoll()', context);
+  assert.equal(document.getElementById('cfg-sound-status').textContent, '');
 });
 
 test('settings save posts changed volume only and retains the modal on failure', async () => {
