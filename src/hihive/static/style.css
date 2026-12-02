@@ -74,6 +74,8 @@ header {
 .project-sound-status { font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
 .project-sound-status:empty { display: none; }
 .project-sound-status.is-error { color: var(--warning); }
+.project-sound-status.is-error a { color: inherit; text-decoration: underline; }
+.project-sound-status.is-error a:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .sound-volume-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .sound-volume-row input { flex: 1; min-width: 0; accent-color: var(--primary); }
 .sound-volume-row output { width: 4ch; flex-shrink: 0; font-variant-numeric: tabular-nums; }

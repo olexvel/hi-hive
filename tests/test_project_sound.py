@@ -30,7 +30,7 @@ def test_project_sound_cycles_are_stable_and_server_owned(test_dir, monkeypatch)
     monkeypatch.setattr("hihive.pool.time.monotonic", lambda: clock[0])
     pool = make_pool(test_dir)
     project = next(iter(pool._projects))
-    assert pool.set_project_sound(project, True) == {"enabled": True, "event_id": 0, "claimable": False}
+    assert pool.set_project_sound(project, True) == {"enabled": True, "event_id": 0}
     advance_quiet(pool, clock)
     assert pool.state()["project_sounds"][project]["event_id"] == 0
     task = pool.add_task("work", project_id=project)
@@ -40,11 +40,11 @@ def test_project_sound_cycles_are_stable_and_server_owned(test_dir, monkeypatch)
         pool._tick_project_sounds()
         clock[0] += 1.9
         pool._tick_project_sounds()
-    assert not pool.state()["project_sounds"][project]["claimable"]
+    assert pool.state()["project_sounds"][project]["event_id"] == 0
     with pool._lock:
         clock[0] += 0.2
         pool._tick_project_sounds()
-    assert pool.state()["project_sounds"][project] == {"enabled": True, "event_id": 1, "claimable": False}
+    assert pool.state()["project_sounds"][project] == {"enabled": True, "event_id": 1}
     with ThreadPoolExecutor(max_workers=8) as workers:
         claims = list(workers.map(lambda _: pool.claim_project_sound(project, 1), range(20)))
     assert not any(claims)
@@ -72,7 +72,7 @@ def test_sound_ignores_other_projects_and_survives_restart_without_replay(test_d
     assert pool.state()["project_sounds"][first]["event_id"] == 1
     restored = make_pool(test_dir)
     sound = restored.state()["project_sounds"][first]
-    assert sound == {"enabled": True, "event_id": 1, "claimable": False}
+    assert sound == {"enabled": True, "event_id": 1}
     advance_quiet(restored, clock)
     assert restored.state()["project_sounds"][first]["event_id"] == 1
 
@@ -195,13 +195,13 @@ def test_disable_and_restart_never_replay_an_unclaimed_event(test_dir, monkeypat
         pool._tasks[task]["status"] = "completed"
         pool._bump_version()
     advance_quiet(pool, clock)
-    assert not pool._sound_state(project)["claimable"]
+    assert pool._sound_state(project)["event_id"] == 1
     pool.set_project_sound(project, False)
     assert not pool.claim_project_sound(project, 1)
     pool.set_project_sound(project, True)
     assert not pool.claim_project_sound(project, 1)
     restored = make_pool(test_dir)
-    assert restored.state()["project_sounds"][project] == {"enabled": True, "event_id": 1, "claimable": False}
+    assert restored.state()["project_sounds"][project] == {"enabled": True, "event_id": 1}
 
 
 def test_claude_background_handoff_is_known_work():
@@ -227,9 +227,9 @@ def test_sound_toggle_storage_failure_rolls_back_and_retries(test_dir, monkeypat
     monkeypatch.setattr(pool_module, "_write_json_atomic", fail)
     with pytest.raises(HiveError, match="Cannot persist"):
         pool.set_project_sound(project, True)
-    assert pool.state()["project_sounds"][project] == {"enabled": False, "event_id": 0, "claimable": False}
+    assert pool.state()["project_sounds"][project] == {"enabled": False, "event_id": 0}
     monkeypatch.setattr(pool_module, "_write_json_atomic", write)
-    assert pool.set_project_sound(project, True) == {"enabled": True, "event_id": 0, "claimable": False}
+    assert pool.set_project_sound(project, True) == {"enabled": True, "event_id": 0}
     assert make_pool(test_dir).state()["project_sounds"][project]["enabled"]
 
 
@@ -251,14 +251,14 @@ def test_quiet_event_storage_failure_never_claims_and_retries(test_dir, monkeypa
             raise OSError("storage unavailable")
         monkeypatch.setattr(pool_module, "_write_json_atomic", fail)
         pool._tick_project_sounds()
-    assert pool.state()["project_sounds"][project] == {"enabled": True, "event_id": 0, "claimable": False}
+    assert pool.state()["project_sounds"][project] == {"enabled": True, "event_id": 0}
     assert not pool.claim_project_sound(project, 1)
     monkeypatch.setattr(pool_module, "_write_json_atomic", write)
     with pool._lock:
         pool._tick_project_sounds()
-    assert pool.state()["project_sounds"][project] == {"enabled": True, "event_id": 1, "claimable": False}
+    assert pool.state()["project_sounds"][project] == {"enabled": True, "event_id": 1}
     assert not pool.claim_project_sound(project, 1)
-    assert make_pool(test_dir).state()["project_sounds"][project] == {"enabled": True, "event_id": 1, "claimable": False}
+    assert make_pool(test_dir).state()["project_sounds"][project] == {"enabled": True, "event_id": 1}
 
 
 def test_server_sound_requires_a_browser_and_consumes_suppressed_events(test_dir, monkeypatch):
@@ -327,7 +327,6 @@ def test_failed_playback_is_not_retried_by_polling_or_restart(test_dir, monkeypa
     restored.browser_presence.connect()
     advance_quiet(restored, clock)
     assert restored._sound_state(project)["event_id"] == 1
-    assert not restored._sound_state(project)["claimable"]
 
 
 def test_queued_event_is_invalid_after_bell_disabled_or_work_resumes(test_dir, monkeypatch):

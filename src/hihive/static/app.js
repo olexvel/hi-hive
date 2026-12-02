@@ -244,6 +244,7 @@ async function toggleProjectSound() {
     if (!response.ok) throw new Error('Could not update sound');
     await poll();
     if (enabled) {
+      soundStatus(projectId, 'Test sound playing.');
       const result = await requestSoundTest(fullState.server_sound?.volume ?? configCache?.sound_volume ?? 60);
       soundStatus(projectId, result.ok ? 'Test sound playing.' : 'Sound could not play.', !result.ok);
       void poll();

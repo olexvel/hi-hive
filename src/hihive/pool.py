@@ -1074,7 +1074,7 @@ class PoolManager:
 
     def _sound_state(self, project_id):
         return self._project_sounds.setdefault(project_id, {"enabled": False, "event_id": 0,
-                                        "claimable": False, "busy_seen": False, "quiet_since": None})
+                                        "busy_seen": False, "quiet_since": None})
 
     def _project_busy(self, project_id, include_cleanup=True):
         for task in self._tasks.values():
@@ -1097,7 +1097,7 @@ class PoolManager:
     def _note_project_busy(self, project_id):
         state = self._sound_state(project_id)
         if state["enabled"]:
-            state.update(busy_seen=True, quiet_since=None, claimable=False)
+            state.update(busy_seen=True, quiet_since=None)
 
     def _mark_busy_projects(self):
         for project_id, state in list(self._project_sounds.items()):
@@ -1125,7 +1125,7 @@ class PoolManager:
                     state["event_id"] -= 1
                     continue
                 # Persist the generation first; suppressed or failed sounds are never retried.
-                state.update(claimable=False, busy_seen=False, quiet_since=None)
+                state.update(busy_seen=False, quiet_since=None)
                 if self.browser_presence.present():
                     event_id = state["event_id"]
                     self._sound_player.submit(lambda project_id=project_id, event_id=event_id:
@@ -1140,9 +1140,9 @@ class PoolManager:
             self._poll_live_runners()
             state = self._sound_state(project_id)
             if state["enabled"] == enabled:
-                return {"enabled": state["enabled"], "event_id": state["event_id"], "claimable": state["claimable"]}
+                return {"enabled": state["enabled"], "event_id": state["event_id"]}
             previous = dict(state)
-            state.update(enabled=enabled, claimable=False, quiet_since=None,
+            state.update(enabled=enabled, quiet_since=None,
                          busy_seen=enabled and self._project_busy(project_id, include_cleanup=False))
             self.version += 1
             try:
@@ -1151,7 +1151,7 @@ class PoolManager:
                 state.update(previous)
                 self.version += 1
                 raise
-            return {"enabled": state["enabled"], "event_id": state["event_id"], "claimable": False}
+            return {"enabled": state["enabled"], "event_id": state["event_id"]}
 
     def claim_project_sound(self, project_id, event_id):
         if not isinstance(event_id, int) or isinstance(event_id, bool) or event_id < 0:
@@ -1270,7 +1270,7 @@ class PoolManager:
                 if not isinstance(event_id, int) or isinstance(event_id, bool) or event_id < 0:
                     raise HiveError("Invalid project sound event ID")
                 self._project_sounds[key] = {"enabled": value.get("enabled") is True, "event_id": event_id,
-                                             "claimable": False, "busy_seen": False, "quiet_since": None}
+                                             "busy_seen": False, "quiet_since": None}
         for key, section in (raw.get("review_sections") or {}).items():
             section_id = str(section.get("id") or key)
             self._review_sections[section_id] = _review_section_record({**section, "id": section_id}, self._projects)
@@ -1379,8 +1379,7 @@ class PoolManager:
             "paused": self._paused,
             "server_sound": self._server_sound_state(),
             "project_sounds": {key: {"enabled": bool(self._sound_state(key)["enabled"]),
-                                       "event_id": self._sound_state(key)["event_id"],
-                                       "claimable": self._sound_state(key)["claimable"]}
+                                       "event_id": self._sound_state(key)["event_id"]}
                                for key in self._projects if not project_id or key == project_id},
             "max_parallel": self._max_parallel,
             # Workers across all projects: the worker limit is shared.

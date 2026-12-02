@@ -320,6 +320,8 @@ test('project sound uses the compact icon-only variant and keeps long names besi
   assert.match(css, /\.project-sound-btn\s*\{[^}]*width:\s*26px;\s*height:\s*26px;\s*min-height:\s*26px;\s*padding:\s*0/);
   assert.match(css, /\.project-sound-btn svg\s*\{[^}]*width:\s*15px;\s*height:\s*15px/);
   assert.match(css, /\.project-sound-btn\[data-state="blocked"\]:hover\s*\{\s*background:\s*rgba\(210, 153, 34, 0\.2\)/);
+  assert.match(css, /\.project-sound-status\.is-error a\s*\{\s*color:\s*inherit;\s*text-decoration:\s*underline/);
+  assert.match(css, /\.project-sound-status\.is-error a:focus-visible\s*\{[^}]*outline:/);
   assert.match(css, /\.project-btn\s*\{[^}]*max-width:\s*260px/);
   assert.match(css, /\.project-btn #project-name\s*\{[^}]*text-overflow:\s*ellipsis/);
   assert.match(css, /\.brand h1\s*\{\s*margin-right:\s*6px/);
@@ -369,6 +371,20 @@ test('sound help is discoverable and returns focus to the project control', () =
   assert.match(dialog[0], /does not mean every task succeeded/);
   assert.match(dialog[0], /do not catch up later/);
   assert.equal(dialog[2], projectButton);
+});
+
+test('header shows the playing note while the test request is pending', async () => {
+  const { context, document } = client();
+  vm.runInContext("configCache={projects:[{id:'p',name:'Project'}]}; currentProjectId='p'; fullState.project_sounds={p:{enabled:false}}; fullState.server_sound={available:true,volume:60}; soundConnected=true", context);
+  let finish;
+  context.fetch = async url => url.endsWith('/sound') ? {ok:true} : await new Promise(resolve => { finish = resolve; });
+  context.poll = async () => { vm.runInContext('fullState.project_sounds.p.enabled=true', context); return true; };
+  const pending = vm.runInContext('toggleProjectSound()', context);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(document.getElementById('project-sound-status').textContent, 'Test sound playing.');
+  finish({ok:true,json:async () => ({ok:false,reason:'play_failed'})});
+  await pending;
+  assert.equal(document.getElementById('project-sound-status').textContent, 'Sound could not play.');
 });
 
 test('presence warning appears after timeout and clears on reconnection', () => {
