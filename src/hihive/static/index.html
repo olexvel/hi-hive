@@ -33,7 +33,6 @@
         </button>
       </div>
       <span class="visually-hidden" id="project-sound-help">For details, open the project menu and choose Sound help.</span>
-      <span class="project-sound-blocked" id="project-sound-blocked" style="display:none"><span role="status" aria-live="polite">Sound is blocked in this tab.</span><button type="button" class="small" id="project-sound-recover" onclick="recoverProjectAudio()">Enable sound</button></span>
       <span class="project-sound-status" id="project-sound-status" role="status" aria-live="polite"></span>
     </div>
   </div>
@@ -453,6 +452,16 @@
       </div>
 
       <hr class="settings-divider">
+      <h4 class="settings-heading">Sound</h4>
+      <label for="cfg-bell-volume">Bell volume</label>
+      <div class="sound-volume-row">
+        <input type="range" id="cfg-bell-volume" min="10" max="100" step="10" value="60" aria-valuetext="60%" oninput="updateSoundVolume()">
+        <output id="cfg-bell-volume-value" for="cfg-bell-volume">60%</output>
+        <button type="button" class="small" id="cfg-sound-test" aria-disabled="false" onclick="testSettingsSound()">Test</button>
+      </div>
+      <div id="cfg-sound-status" class="sound-settings-status" role="status" aria-live="polite"></div>
+
+      <hr class="settings-divider">
       <h4 class="settings-heading" id="harnesses-heading">Harnesses</h4>
       <div id="harnesses-list"></div>
       <button class="small" id="add-harness-btn" onclick="addHarnessForm()" style="margin-top:8px">+ Add harness</button>
@@ -621,7 +630,7 @@
       <button class="icon-btn" aria-label="Close" onclick="requestCloseModal('message-modal')">✕</button>
     </div>
     <div class="modal-body">
-      <p id="message-text" style="font-size:14px;line-height:1.5"></p>
+      <p id="message-text" style="font-size:14px;line-height:1.5;white-space:pre-line"></p>
     </div>
     <div class="modal-footer">
       <button class="primary" id="message-ok-btn" onclick="requestCloseModal('message-modal')">OK</button>

@@ -516,7 +516,7 @@ def test_first_serve_detects_agents_before_start_and_prints_terminal_guidance(tm
         paths.ensure_config(paths.config_file())
 
     monkeypatch.setattr(cli_module, "setup_coding_agents", setup)
-    monkeypatch.setattr("uvicorn.run", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("hihive.server.HiveUvicornServer.run", lambda _self: None)
 
     cli_module.serve(["--port", "4789"])
 

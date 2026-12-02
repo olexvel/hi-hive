@@ -1,5 +1,6 @@
 """HTTP API and static UI."""
 
+import asyncio
 import contextlib
 import hashlib
 import hmac
@@ -15,9 +16,10 @@ from urllib.parse import urlsplit
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, Response
+from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
+import uvicorn
 
 from . import HiveError
 from .diagnostics import redact
@@ -70,6 +72,32 @@ class HttpError(Exception):
 
 def error(status, message):
     return JSONResponse({"error": message}, status_code=status)
+
+
+class HiveUvicornServer(uvicorn.Server):
+    """Close long-lived presence streams before Uvicorn drains requests."""
+
+    def __init__(self, config, presence):
+        super().__init__(config)
+        self._presence = presence
+
+    async def shutdown(self, sockets=None):
+        self._presence.shutdown()
+        await super().shutdown(sockets=sockets)
+
+
+class PresenceStreamingResponse(StreamingResponse):
+    def __init__(self, content, presence, connection):
+        super().__init__(content, media_type="text/event-stream", headers={
+            "Cache-Control": "no-cache, no-store", "X-Accel-Buffering": "no"})
+        self._presence = presence
+        self._connection = connection
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self._presence.disconnect(self._connection)
 
 
 class NoCacheStaticFiles(StaticFiles):
@@ -280,6 +308,7 @@ def create_app(pool, token, manage_pool=True):
             counts = snapshot.pop("running_by_project", {}).get(project, {})
             snapshot["running_total"] = counts.get("workers", 0) + counts.get("results", 0)
             snapshot.pop("restart_work_total", None)
+            snapshot.pop("server_sound", None)
         return Response(status_code=204) if snapshot is None else JSONResponse(snapshot)
 
     def task_detail(request, _body):
@@ -319,6 +348,46 @@ def create_app(pool, token, manage_pool=True):
         if not result:
             return error(404, "Project not found")
         return JSONResponse({"ok": True})
+
+    async def sound_presence(request):
+        # Only a full-user browser cookie can create presence; bearer tokens never do.
+        if (request.headers.get("authorization") or not _same_secret(request.cookies.get(COOKIE, ""), token)
+                or not _same_request_origin(request)):
+            return error(403, "A logged-in browser is required")
+        connection = pool.browser_presence.connect()
+        if connection is None:
+            if pool.browser_presence.shutting_down():
+                async def retry_after_shutdown():
+                    yield "retry: 1000\n\n"
+                return StreamingResponse(retry_after_shutdown(), media_type="text/event-stream", headers=NO_CACHE)
+            return error(429, "Too many browser connections")
+
+        async def events():
+            try:
+                yield "event: connected\ndata: {}\n\n"
+                while not pool.browser_presence.shutting_down():
+                    await asyncio.sleep(0.5)
+                    if not pool.browser_presence.shutting_down():
+                        yield ": heartbeat\n\n"
+            finally:
+                pool.browser_presence.disconnect(connection)
+
+        return PresenceStreamingResponse(events(), pool.browser_presence, connection)
+
+    def sound_volume(request, body):
+        try:
+            volume = pool.set_sound_volume(body.get("volume"))
+        except HiveError as failure:
+            return error(500 if str(failure) == "Volume was not saved" else 400, str(failure))
+        return JSONResponse({"volume": volume})
+
+    def test_sound(request, body):
+        if request.headers.get("authorization") or not _same_secret(request.cookies.get(COOKIE, ""), token) or not _same_request_origin(request):
+            return error(403, "A logged-in browser is required")
+        try:
+            return JSONResponse(pool.test_server_sound(body.get("volume")))
+        except HiveError as failure:
+            return error(400, str(failure))
 
     def project_sound(request, body):
         try:
@@ -543,6 +612,9 @@ def create_app(pool, token, manage_pool=True):
         Route("/api/projects", run(create_project), methods=["POST"]),
         Route("/api/backup", run(backup), methods=["POST"]),
         Route("/api/projects/{id}", run(delete_project), methods=["DELETE"]),
+        Route("/api/sound/presence", sound_presence, methods=["GET"]),
+        Route("/api/sound/volume", run(sound_volume), methods=["PUT"]),
+        Route("/api/sound/test", run(test_sound), methods=["POST"]),
         Route("/api/projects/{id}/sound", run(project_sound), methods=["PUT"]),
         Route("/api/projects/{id}/sound/claim", run(claim_project_sound), methods=["POST"]),
         Route("/api/session-import/preview", run(session_preview), methods=["POST"]),

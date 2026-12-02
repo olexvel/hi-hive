@@ -122,51 +122,84 @@ function currentProject() {
   return list.find(p => p.id === currentProjectId) || list[0] || null;
 }
 
-// Audio is unlocked per browser tab by a user gesture. A persisted bell does
-// not mean the browser will allow playback after a reload or suspension.
-let projectAudio = null;
-let soundReady = false;
 let soundBusy = false;
 let soundConnected = false;
-let soundInstance = null;
 let soundPollSequence = 0;
 let soundNotice = null;
 let soundNoticeTimer = null;
-const soundGenerations = new Map();
-const soundDisabling = new Set();
+let soundPresenceLost = false;
+let soundPresenceConnected = false;
+let soundPresenceTimer = null;
+let soundTestBusy = false;
+let soundSettingsNotice = '';
+let soundSettingsTimer = null;
+let lastSoundFailure = null;
 
-async function unlockProjectAudio() {
-  const AudioContextClass = globalThis.AudioContext || globalThis.webkitAudioContext;
-  if (!AudioContextClass) throw new Error('Audio unavailable');
-  projectAudio ||= new AudioContextClass();
-  if (projectAudio.state !== 'running') await projectAudio.resume();
-  soundReady = projectAudio.state === 'running';
-  if (!soundReady) throw new Error('Audio blocked');
+function soundWarning(reason, message) {
+  if (reason === 'not_present') return 'Bells are paused because this browser lost its connection to Hive. Reload the page.';
+  const fallback = reason === 'no_player' ? 'no audio player found' : 'the audio player could not use an output device';
+  const detail = String(message || fallback).replace(/[.]+$/, '');
+  return `Sound could not play: ${detail}.`;
 }
 
-async function playProjectSound() {
-  await unlockProjectAudio();
-  const oscillator = projectAudio.createOscillator();
-  const gain = projectAudio.createGain();
-  oscillator.type = 'sine';
-  oscillator.frequency.value = 660;
-  gain.gain.setValueAtTime(0.0001, projectAudio.currentTime);
-  gain.gain.exponentialRampToValueAtTime(0.06, projectAudio.currentTime + 0.02);
-  gain.gain.exponentialRampToValueAtTime(0.0001, projectAudio.currentTime + 0.18);
-  oscillator.connect(gain);
-  gain.connect(projectAudio.destination);
-  oscillator.start();
-  oscillator.stop(projectAudio.currentTime + 0.2);
+function renderSoundSettings() {
+  const slider = document.getElementById('cfg-bell-volume');
+  const status = document.getElementById('cfg-sound-status');
+  const server = fullState.server_sound;
+  const serverWarning = ['no_player', 'play_failed'].includes(server?.reason) ? soundWarning(server.reason, server.message) : '';
+  const warning = soundPresenceLost ? soundWarning('not_present') : (soundSettingsNotice || serverWarning);
+  status.textContent = warning;
+  status.classList.toggle('is-error', Boolean(warning && warning !== 'Test sound playing.'));
+  if (warning && warning !== 'Test sound playing.') slider.setAttribute('aria-describedby', 'cfg-sound-status');
+  else slider.removeAttribute('aria-describedby');
+}
+
+function updateSoundVolume() {
+  const slider = document.getElementById('cfg-bell-volume');
+  const value = `${slider.value}%`;
+  slider.setAttribute('aria-valuetext', value);
+  document.getElementById('cfg-bell-volume-value').textContent = value;
+}
+
+function startSoundPresence() {
+  function disconnected() {
+    soundPresenceConnected = false;
+    if (soundPresenceTimer !== null || document.visibilityState !== 'visible') return;
+    soundPresenceTimer = setTimeout(() => {
+      soundPresenceTimer = null;
+      if (!soundPresenceConnected && document.visibilityState === 'visible') {
+        soundPresenceLost = true;
+        renderProjectSound();
+        renderSoundSettings();
+      }
+    }, 5000);
+  }
+  if (!globalThis.EventSource) { disconnected(); return; }
+  const stream = new EventSource('/api/sound/presence');
+  stream.addEventListener('connected', () => {
+    soundPresenceConnected = true;
+    soundPresenceLost = false;
+    clearTimeout(soundPresenceTimer);
+    soundPresenceTimer = null;
+    renderProjectSound();
+    renderSoundSettings();
+  });
+  stream.onerror = disconnected;
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && !soundPresenceConnected) disconnected();
+    else if (document.visibilityState !== 'visible') { clearTimeout(soundPresenceTimer); soundPresenceTimer = null; }
+  });
+  disconnected();
 }
 
 function soundStatus(projectId, message, error = false) {
   clearTimeout(soundNoticeTimer);
   soundNotice = message ? {projectId, message, error} : null;
-  if (message === 'Test sound started.') {
+  if (message) {
     const notice = soundNotice;
     soundNoticeTimer = setTimeout(() => {
       if (soundNotice === notice) { soundNotice = null; renderProjectSound(); }
-    }, 3000);
+    }, error ? 8000 : 4000);
   }
   renderProjectSound();
 }
@@ -178,23 +211,22 @@ function renderProjectSound() {
   const button = document.getElementById('project-sound-btn');
   button.disabled = soundBusy || !sound || !soundConnected;
   button.setAttribute('aria-pressed', String(enabled));
-  const ready = soundReady && projectAudio?.state === 'running';
-  const blocked = enabled && !ready;
+  const server = fullState.server_sound;
+  const blocked = enabled && (soundPresenceLost || server?.available === false || ['no_player', 'play_failed'].includes(server?.reason));
   const state = blocked ? 'blocked' : enabled ? 'on' : 'off';
   button.setAttribute('data-state', state);
-  button.setAttribute('aria-label', `Sound when project is quiet, ${blocked ? 'blocked in this tab' : state}`);
-  button.title = `Sound when this project becomes quiet: ${blocked ? 'blocked in this tab' : state}`;
-  document.getElementById('project-sound-blocked').style.display = blocked ? '' : 'none';
-  document.getElementById('project-sound-recover').disabled = soundBusy;
-  const notices = [];
-  if (!blocked && soundNotice) notices.push(soundNotice);
+  button.setAttribute('aria-label', `Sound when project is quiet, ${blocked ? 'on, cannot play' : state}`);
+  button.title = blocked ? 'Sound when this project becomes quiet: on, but sound cannot play. See Settings → All projects → Sound.' : `Sound when this project becomes quiet: ${state}`;
   const status = document.getElementById('project-sound-status');
-  status.textContent = notices.map(notice => {
-    if (notice.projectId === projectId && notice.message === 'Test sound started.') return notice.message;
-    const name = projectList().find(project => project.id === notice.projectId)?.name;
-    return `${name || 'Project'}: ${notice.message}`;
-  }).join(' ');
-  status.classList.toggle('is-error', notices.some(notice => notice.error));
+  status.textContent = soundNotice?.message || '';
+  if (soundNotice?.error) {
+    const link = document.createElement('a');
+    link.href = '#';
+    link.textContent = 'Sound settings';
+    link.onclick = event => { event.preventDefault(); void openSoundSettings(); };
+    status.append(' ', link);
+  }
+  status.classList.toggle('is-error', Boolean(soundNotice?.error));
 }
 
 async function toggleProjectSound() {
@@ -203,89 +235,59 @@ async function toggleProjectSound() {
   const sound = fullState.project_sounds?.[projectId];
   if (!sound) return;
   const enabled = !sound.enabled;
-  if (!enabled) soundDisabling.add(projectId);
   soundBusy = true;
   renderProjectSound();
   try {
-    if (enabled) {
-      try { await playProjectSound(); }
-      catch (_) {
-        soundReady = false;
-        soundStatus(projectId, 'Sound could not play. Check your browser and device audio settings, then try again.', true);
-        return;
-      }
-    }
     const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/sound`, {
       method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled })
     });
     if (!response.ok) throw new Error('Could not update sound');
-    soundStatus(projectId, enabled ? 'Test sound started.' : '');
     await poll();
+    if (enabled) {
+      soundStatus(projectId, 'Test sound playing.');
+      const result = await requestSoundTest(fullState.server_sound?.volume ?? configCache?.sound_volume ?? 60);
+      soundStatus(projectId, result.ok ? 'Test sound playing.' : 'Sound could not play.', !result.ok);
+      void poll();
+    } else soundStatus(projectId, '');
   } catch (_) {
-    soundStatus(projectId, 'Could not update sound. Check the connection and try again.', true);
+    soundStatus(projectId, 'Could not update sound. Check the connection and try again.');
   } finally {
-    soundDisabling.delete(projectId);
     soundBusy = false;
     renderProjectSound();
   }
 }
 
-async function claimProjectSound(projectId, eventId) {
-  // Do not let a tab without usable audio take the event away from another tab.
-  if (!soundReady || projectAudio?.state !== 'running') {
-    soundReady = false;
-    soundStatus(projectId, 'Sound could not play in this tab. Check your browser and device audio settings, then try again.', true);
-    return;
-  }
+async function requestSoundTest(volume) {
   try {
-    const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/sound/claim`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_id: eventId })
-    });
-    if (!response.ok) throw new Error('Claim failed');
+    const response = await fetch('/api/sound/test', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({volume})});
     const result = await response.json();
-    if (!result.claimed || soundDisabling.has(projectId) || fullState.project_sounds?.[projectId]?.enabled === false) return;
-    try { await playProjectSound(); }
-    catch (_) { soundReady = false; soundStatus(projectId, 'Sound could not play. Check your browser and device audio settings, then try again.', true); }
+    if (result.reason === 'not_present') soundPresenceLost = true;
+    return response.ok ? result : {ok: false, reason: 'play_failed', message: result.error};
   } catch (_) {
-    // The server may already have granted the claim. Never retry it blindly.
-    soundStatus(projectId, 'Could not confirm the sound event. It may not play.', true);
+    return {ok: false, reason: 'not_present'};
   }
 }
 
-function observeProjectSounds(snapshot) {
-  const sounds = snapshot.project_sounds || {};
-  const baseline = !soundConnected || soundInstance !== snapshot.instance;
-  for (const [projectId, sound] of Object.entries(sounds)) {
-    const previous = soundGenerations.get(projectId);
-    const generation = sound.event_id;
-    if (!Number.isSafeInteger(generation)) continue;
-    if (baseline || previous === undefined) soundGenerations.set(projectId, generation);
-    else if (generation > previous) {
-      soundGenerations.set(projectId, generation);
-      if (sound.enabled && sound.claimable) void claimProjectSound(projectId, generation);
-    }
-  }
-  for (const projectId of soundGenerations.keys()) if (!(projectId in sounds)) soundGenerations.delete(projectId);
-  soundInstance = snapshot.instance;
-  soundConnected = true;
+async function testSettingsSound() {
+  if (soundTestBusy) return;
+  soundTestBusy = true;
+  const button = document.getElementById('cfg-sound-test');
+  button.setAttribute('aria-disabled', 'true');
+  clearTimeout(soundSettingsTimer);
+  soundSettingsNotice = 'Test sound playing.';
+  renderSoundSettings();
+  const result = await requestSoundTest(Number(document.getElementById('cfg-bell-volume').value));
+  soundTestBusy = false;
+  button.setAttribute('aria-disabled', 'false');
+  soundSettingsNotice = result.ok ? 'Test sound playing.' : soundWarning(result.reason, result.message);
+  if (result.ok) soundSettingsTimer = setTimeout(() => { soundSettingsNotice = ''; renderSoundSettings(); }, 4000);
+  renderSoundSettings();
+  void poll();
 }
 
-async function recoverProjectAudio() {
-  if (soundBusy) return;
-  const projectId = currentProject()?.id;
-  if (!fullState.project_sounds?.[projectId]?.enabled) return;
-  soundBusy = true;
-  renderProjectSound();
-  try {
-    await playProjectSound();
-    soundStatus(projectId, 'Test sound started.');
-  } catch (_) {
-    soundReady = false;
-    soundStatus(projectId, 'Sound could not play. Check your browser and device audio settings, then try again.', true);
-  } finally {
-    soundBusy = false;
-    renderProjectSound();
-  }
+async function openSoundSettings() {
+  await openSettings('cfg-bell-volume', 'global');
+  document.getElementById('cfg-bell-volume').focus();
 }
 
 function projectSwatch(colorId) {
@@ -405,7 +407,7 @@ function renderProjectMenu() {
 function openSoundHelp() {
   closeProjectMenu();
   document.getElementById('project-btn').focus();
-  showMessage('Turning on the bell starts a test sound. Each time work starts and this project becomes quiet, the bell sounds: quiet means no queued or known active work. Queued tasks count even when paused. Projects with their bells on stay monitored when you switch projects. The sound does not mean every task succeeded, and a later message can start work again. Keep Hive open and allow browser audio; hidden tabs may play late and a closed browser cannot play sound.', 'Sound help');
+  showMessage('Turn on the bell to hear a sound each time work starts and this project becomes quiet: no queued or known active work. Queued tasks count even when paused. The sound does not mean every task succeeded.\n\nBells play while Hive is open in at least one browser tab. If every Hive tab is closed, bells stay silent and do not catch up later. Set the volume in Settings → All projects → Sound.', 'Sound help');
 }
 
 function toggleProjectMenu() {
@@ -698,7 +700,7 @@ async function poll() {
     const since = hasLoadedState ? `?since=${encodeURIComponent(`${state.instance}:${state.version}`)}` : '';
     const res = await fetch(`/api/state${since}`);
     if (res.status === 204) {
-      if (soundSequence === soundPollSequence) { observeProjectSounds(fullState); renderProjectSound(); }
+      if (soundSequence === soundPollSequence) { soundConnected = true; renderProjectSound(); }
       renderQueue();
       return true;
     }
@@ -716,7 +718,15 @@ async function poll() {
       return false;
     }
     const data = await res.json();
-    if (soundSequence === soundPollSequence) observeProjectSounds(data);
+    if (soundSequence === soundPollSequence) {
+      soundConnected = true;
+      const failure = data.server_sound?.reason;
+      if (hasLoadedState && ['no_player', 'play_failed'].includes(failure) && failure !== lastSoundFailure) {
+        soundStatus(currentProject()?.id, 'Sound could not play.', true);
+      }
+      lastSoundFailure = failure;
+      if (!failure && soundSettingsNotice.startsWith('Sound could not play:')) soundSettingsNotice = '';
+    }
     if (!hasLoadedState || data.version !== state.version || data.instance !== state.instance) {
       trackUnreadReplies(data);
       fullState = data;
@@ -724,6 +734,7 @@ async function poll() {
       hasLoadedState = true;
       stateChanged = true;
       renderProjectSound();
+      renderSoundSettings();
       updateProjectMenuIndicators();
     }
   } catch (e) {
@@ -2410,6 +2421,10 @@ async function openSettings(scrollToId, tab = 'project') {
     }
   };
   document.getElementById('cfg-show-task-cost').checked = !!configCache.show_task_cost;
+  document.getElementById('cfg-bell-volume').value = configCache.sound_volume ?? 60;
+  soundSettingsNotice = '';
+  updateSoundVolume();
+  renderSoundSettings();
   document.getElementById('restart-server-btn').style.display = configCache.restart_available ? '' : 'none';
 
   renderProjectHarnessSection(project?.default_harness);
@@ -2770,6 +2785,22 @@ async function saveSettings() {
   } catch (e) {
     showMessage(e.message, 'Settings not saved');
     return;
+  }
+  const volume = Number(document.getElementById('cfg-bell-volume').value);
+  if (volume !== (configCache.sound_volume ?? 60)) {
+    try {
+      const response = await fetch('/api/sound/volume', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({volume})});
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.error || 'check the connection');
+      }
+      configCache.sound_volume = volume;
+    } catch (error) {
+      soundSettingsNotice = `Volume was not saved: ${String(error.message).replace(/[.]+$/, '')}.`;
+      switchSettingsTab('global');
+      renderSoundSettings();
+      return;
+    }
   }
   closeModal('settings-modal');
   await loadConfig();
@@ -3529,6 +3560,7 @@ setInterval(() => {
 }, 2000);
 
 // --- Init ---
+startSoundPresence();
 initResize();
 const detailBody = document.getElementById('detail-body');
 detailBody.addEventListener('scroll', onDetailScroll);
