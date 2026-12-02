@@ -113,4 +113,5 @@ Server sound presence follows authenticated browser streaming connections.
 An abrupt network loss may take a short time to appear as a disconnected stream.
 The server uses `afplay` on macOS and tries `pw-play`, `paplay`, then `aplay` on Linux.
 A launchd or systemd user service needs access to a working audio session and output device.
+Playback passes only `HOME`, `XDG_RUNTIME_DIR`, `XDG_CONFIG_HOME`, `PULSE_SERVER`, `PULSE_COOKIE`, `PIPEWIRE_REMOTE`, `DBUS_SESSION_BUS_ADDRESS`, `DISPLAY`, `WAYLAND_DISPLAY`, and `ALSA_CONFIG_PATH` from the service environment.
 A headless host or a host without a supported player may not be able to play sounds.

@@ -4,8 +4,8 @@ import io
 import math
 import os
 import queue
-import shutil
 import signal
+import stat
 import struct
 import subprocess
 import sys
@@ -64,6 +64,32 @@ def _tone(volume):
     return output.getvalue()
 
 
+def _trusted_player(path):
+    """Use only root-owned, non-writable system binaries and ancestors."""
+    try:
+        original = os.lstat(path)
+        if original.st_uid != 0 or not (stat.S_ISREG(original.st_mode) or stat.S_ISLNK(original.st_mode)):
+            return None
+        resolved = os.path.realpath(path)
+        if not resolved.startswith("/usr/"):
+            return None
+        info = os.lstat(resolved)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022 or not info.st_mode & 0o111:
+            return None
+        for original_dir in (os.path.dirname(path), os.path.dirname(resolved)):
+            directory = original_dir
+            while True:
+                info = os.lstat(directory)
+                if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+                    return None
+                if directory == "/":
+                    break
+                directory = os.path.dirname(directory)
+        return resolved
+    except OSError:
+        return None
+
+
 def _players():
     if sys.platform == "darwin":
         names = ("afplay",)
@@ -71,7 +97,17 @@ def _players():
         names = ("pw-play", "paplay", "aplay")
     else:
         return []
-    return [(name, path) for name in names if (path := shutil.which(name))]
+    return [(name, path) for name in names if (path := _trusted_player(f"/usr/bin/{name}"))]
+
+
+def _player_env():
+    # Desktop audio clients need the user session and server addresses, not
+    # Hive credentials, harness state, virtualenv settings or unrelated secrets.
+    names = ("HOME", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "PULSE_SERVER", "PULSE_COOKIE",
+             "PIPEWIRE_REMOTE", "DBUS_SESSION_BUS_ADDRESS", "DISPLAY", "WAYLAND_DISPLAY", "ALSA_CONFIG_PATH")
+    env = {name: os.environ[name] for name in names if name in os.environ}
+    env["PATH"] = "/usr/bin:/bin"
+    return env
 
 
 class SoundPlayer:
@@ -170,23 +206,21 @@ class SoundPlayer:
                 process = None
                 try:
                     process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                               stderr=subprocess.DEVNULL, start_new_session=True)
+                                               stderr=subprocess.DEVNULL, start_new_session=True, env=_player_env())
                     if process.wait(timeout=remaining) == 0:
                         return None
-                except subprocess.TimeoutExpired:
-                    try:
-                        os.killpg(process.pid, signal.SIGKILL)
-                    except OSError:
-                        pass
-                    try:
-                        process.wait(timeout=0.25)
-                    except (OSError, subprocess.TimeoutExpired):
-                        pass
-                except OSError:
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+                finally:
                     if process is not None:
+                        # A player may exit while its own children remain in its group.
                         try:
                             os.killpg(process.pid, signal.SIGKILL)
                         except OSError:
+                            pass
+                        try:
+                            process.wait(timeout=0.25)
+                        except (OSError, subprocess.TimeoutExpired):
                             pass
             return FAILED
         except OSError:

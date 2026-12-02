@@ -91,15 +91,35 @@ def test_test_playback_does_not_overlap_automatic_sound(monkeypatch):
 
 
 def test_player_selection_for_supported_and_headless_platforms(monkeypatch):
-    monkeypatch.setattr(sound.shutil, "which", lambda name: {"afplay": "/usr/bin/afplay",
-                        "pw-play": "/usr/bin/pw-play", "paplay": "/usr/bin/paplay",
-                        "aplay": "/usr/bin/aplay"}.get(name))
+    monkeypatch.setattr(sound, "_trusted_player", lambda path: path)
     monkeypatch.setattr(sound.sys, "platform", "darwin")
     assert [name for name, _ in sound._players()] == ["afplay"]
     monkeypatch.setattr(sound.sys, "platform", "linux")
     assert [name for name, _ in sound._players()] == ["pw-play", "paplay", "aplay"]
-    monkeypatch.setattr(sound.shutil, "which", lambda name: None)
+    monkeypatch.setattr(sound, "_trusted_player", lambda path: None)
     assert sound.SoundPlayer._play(60, lambda: True) == sound.UNAVAILABLE
+
+
+def test_player_path_requires_safe_root_owned_binary_and_ancestors(monkeypatch):
+    import stat
+    from types import SimpleNamespace
+    info = {
+        "/usr/bin/paplay": (0, stat.S_IFLNK | 0o777),
+        "/usr/bin/pacat": (0, stat.S_IFREG | 0o755),
+        "/usr/bin": (0, stat.S_IFDIR | 0o755),
+        "/usr": (0, stat.S_IFDIR | 0o755),
+        "/": (0, stat.S_IFDIR | 0o755),
+    }
+    monkeypatch.setattr(sound.os.path, "realpath", lambda path: "/usr/bin/pacat")
+    monkeypatch.setattr(sound.os, "lstat", lambda path: SimpleNamespace(st_uid=info[path][0], st_mode=info[path][1]))
+    assert sound._trusted_player("/usr/bin/paplay") == "/usr/bin/pacat"
+    info["/usr/bin"] = (0, stat.S_IFDIR | 0o775)
+    assert sound._trusted_player("/usr/bin/paplay") is None
+    info["/usr/bin"] = (0, stat.S_IFDIR | 0o755)
+    info["/usr/bin/pacat"] = (123, stat.S_IFREG | 0o755)
+    assert sound._trusted_player("/usr/bin/paplay") is None
+    info["/usr/bin/pacat"] = (0, stat.S_IFREG | 0o777)
+    assert sound._trusted_player("/usr/bin/paplay") is None
 
 
 def test_presence_is_rechecked_immediately_before_player_launch(monkeypatch):
@@ -114,16 +134,24 @@ def test_presence_is_rechecked_immediately_before_player_launch(monkeypatch):
 def test_player_is_shell_free_and_reports_failure(monkeypatch):
     calls = []
     class Process:
+        pid = 123
         def __init__(self, argv, **kwargs):
             calls.append((argv, kwargs))
         def wait(self, timeout):
             return 1
     monkeypatch.setattr(sound, "_players", lambda: [("paplay", "/usr/bin/paplay")])
     monkeypatch.setattr(sound.subprocess, "Popen", Process)
+    monkeypatch.setattr(sound.os, "killpg", lambda *_args: None)
+    monkeypatch.setenv("HIVE_TOKEN", "secret")
+    monkeypatch.setenv("PI_SESSION_ID", "private")
+    monkeypatch.setenv("UNRELATED_SECRET", "secret")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", "/run/user/test")
     assert sound.SoundPlayer._play(60, lambda: True) == sound.FAILED
     assert calls[0][0][0] == "/usr/bin/paplay"
     assert calls[0][1].get("shell") is None
     assert calls[0][1]["start_new_session"] is True
+    assert calls[0][1]["env"]["XDG_RUNTIME_DIR"] == "/run/user/test"
+    assert not {"HIVE_TOKEN", "PI_SESSION_ID", "UNRELATED_SECRET"} & calls[0][1]["env"].keys()
     assert not os.path.exists(calls[0][0][-1])
 
 
@@ -144,6 +172,21 @@ def test_timed_out_player_process_group_is_killed(monkeypatch):
     monkeypatch.setattr(sound.os, "killpg", lambda pid, sig: signals.append((pid, sig)))
     assert sound.SoundPlayer._play(60, lambda: True) == sound.FAILED
     assert signals == [(123, sound.signal.SIGKILL)]
+
+
+def test_player_group_cleanup_stops_child_after_success(tmp_path, monkeypatch):
+    import sys
+    marker = tmp_path / "survived"
+    child = "import time,pathlib; time.sleep(0.7); pathlib.Path(" + repr(str(marker)) + ").write_text('alive')"
+    parent = "import subprocess,sys; subprocess.Popen([sys.executable,'-c'," + repr(child) + "])"
+    real_popen = sound.subprocess.Popen
+    def spawn(_argv, **kwargs):
+        return real_popen([sys.executable, "-c", parent], **kwargs)
+    monkeypatch.setattr(sound, "_players", lambda: [("paplay", "/fake/player")])
+    monkeypatch.setattr(sound.subprocess, "Popen", spawn)
+    assert sound.SoundPlayer._play(60, lambda: True) is None
+    time.sleep(1)
+    assert not marker.exists()
 
 
 def test_presence_bound_and_reconnect_overlap(monkeypatch):
