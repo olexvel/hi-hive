@@ -3420,6 +3420,14 @@ function renderMarkdownSafely(source) {
   ));
 }
 
+function safeMarkdownHref(href) {
+  try {
+    return ['http:', 'https:', 'mailto:'].includes(new URL(decodeHtmlEntities(href), window.location.href).protocol);
+  } catch (_) {
+    return false;
+  }
+}
+
 function postProcessMarkdown(html) {
   const template = document.createElement('template');
   template.innerHTML = html;
@@ -3429,6 +3437,15 @@ function postProcessMarkdown(html) {
   template.content.querySelectorAll('a[href]').forEach(link => {
     const text = (link.textContent || '').trim();
     const href = (link.getAttribute('href') || '').trim();
+    if (!safeMarkdownHref(href)) {
+      link.removeAttribute('href');
+      link.removeAttribute('target');
+      link.removeAttribute('rel');
+      link.classList.add('unsafe-link');
+      link.setAttribute('role', 'link');
+      link.setAttribute('aria-disabled', 'true');
+      return;
+    }
     const normalizedHref = href.replace(/^https?:\/\//, '').replace(/\/$/, '');
     const normalizedText = text.replace(/\/$/, '');
 

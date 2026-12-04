@@ -669,6 +669,7 @@ button.toggle.is-on:not(:disabled):not([aria-disabled="true"]):hover { backgroun
   text-underline-offset: 2px;
 }
 .detail-body .rendered-output a:hover { text-decoration-color: var(--text); }
+.detail-body .rendered-output a.unsafe-link { color: inherit; text-decoration: none; cursor: default; }
 /* Translucent, so code stands out on any message background. */
 .detail-body .rendered-output code {
   background: rgba(110, 118, 129, 0.25);
