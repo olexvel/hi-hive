@@ -2119,18 +2119,20 @@ test('markdown passes blockquotes to the parser while escaping untrusted HTML an
   }
 });
 
-test('markdown URL policy allows only safe protocols and relative web links', () => {
+test('markdown URL policy permits only explicit safe protocols', () => {
   const { context } = client();
   context.URL = URL;
   context.location = {href:'https://example.test/board'};
-  context.decodeHtmlEntities = value => value.replace(/&#x6a;/gi, 'j').replace(/&#9;/g, '\t');
-  for (const href of ['https://example.com', 'http://example.com', 'mailto:person@example.com', '/relative', '../relative', '//example.com/path']) {
+  context.decodeHtmlEntities = value => value.replace(/&#x6a;/gi, 'j').replace(/&#9;/g, '\t').replace(/&#116;/g, 't');
+  for (const href of ['https://example.com', 'http://example.com', 'mailto:person@example.com']) {
     context.href = href;
-    assert.equal(vm.runInContext('safeMarkdownHref(href)', context), true, href);
+    assert.equal(vm.runInContext('safeMarkdownHref(href)', context), href, href);
   }
-  for (const href of ['javascript:alert(1)', ' JaVaScRiPt:alert(1)', '&#x6a;avascript:alert(1)', 'java&#9;script:alert(1)', 'java\nscript:alert(1)', 'java\tscript:alert(1)', 'data:text/html,x', 'vbscript:msgbox(1)', 'file:///tmp/x', 'blob:https://example.com/id', 'http://[invalid']) {
+  context.href = 'h&#116;tp://example.com';
+  assert.equal(vm.runInContext('safeMarkdownHref(href)', context), 'http://example.com');
+  for (const href of ['src/app.js', './file', '../file', '/api/state', '//example.com', '#fragment', 'https:./file', 'https:/api/state', 'javascript:alert(1)', ' JaVaScRiPt:alert(1)', '&#x6a;avascript:alert(1)', 'java&#9;script:alert(1)', 'java\nscript:alert(1)', 'java\tscript:alert(1)', 'data:text/html,x', 'vbscript:msgbox(1)', 'file:///tmp/x', 'blob:https://example.com/id', 'http://[invalid']) {
     context.href = href;
-    assert.equal(vm.runInContext('safeMarkdownHref(href)', context), false, href);
+    assert.equal(vm.runInContext('safeMarkdownHref(href)', context), null, href);
   }
 });
 

@@ -3422,9 +3422,11 @@ function renderMarkdownSafely(source) {
 
 function safeMarkdownHref(href) {
   try {
-    return ['http:', 'https:', 'mailto:'].includes(new URL(decodeHtmlEntities(href), window.location.href).protocol);
+    const decoded = decodeHtmlEntities(href).replace(/[\t\n\r]/g, '').trim();
+    if (!/^(?:https?:\/\/|mailto:)/i.test(decoded)) return null;
+    return ['http:', 'https:', 'mailto:'].includes(new URL(decoded, window.location.href).protocol) ? decoded : null;
   } catch (_) {
-    return false;
+    return null;
   }
 }
 
@@ -3437,7 +3439,8 @@ function postProcessMarkdown(html) {
   template.content.querySelectorAll('a[href]').forEach(link => {
     const text = (link.textContent || '').trim();
     const href = (link.getAttribute('href') || '').trim();
-    if (!safeMarkdownHref(href)) {
+    const safeHref = safeMarkdownHref(href);
+    if (safeHref === null) {
       link.removeAttribute('href');
       link.removeAttribute('target');
       link.removeAttribute('rel');
@@ -3446,7 +3449,8 @@ function postProcessMarkdown(html) {
       link.setAttribute('aria-disabled', 'true');
       return;
     }
-    const normalizedHref = href.replace(/^https?:\/\//, '').replace(/\/$/, '');
+    link.setAttribute('href', safeHref);
+    const normalizedHref = safeHref.replace(/^https?:\/\//, '').replace(/\/$/, '');
     const normalizedText = text.replace(/\/$/, '');
 
     if (normalizedText === normalizedHref) {
