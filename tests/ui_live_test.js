@@ -2100,6 +2100,25 @@ test('dropdown changes ask before closing editors but not action dialogs', () =>
   assert.notEqual(vm.runInContext("modalState('batch-modal')", context), before);
 });
 
+test('markdown passes blockquotes to the parser while escaping untrusted HTML and entities', () => {
+  const { context } = client();
+  let parsed;
+  context.marked = {parse(source) { parsed = source; return 'parsed'; }};
+  context.postProcessMarkdown = html => { assert.equal(html, 'parsed'); return 'safe'; };
+  for (const [source, expected] of [
+    ['> single', '> single'],
+    ['> outer\n> > nested', '> outer\n> > nested'],
+    ['> [link](https://example.com) and `code`', '> [link](https://example.com) and `code`'],
+    ['> <script>alert(1)</script>', '> &lt;script>alert(1)&lt;/script>'],
+    ['> &lt;script&gt;alert(1)&lt;/script&gt;', '> &amp;lt;script&amp;gt;alert(1)&amp;lt;/script&amp;gt;'],
+    ['> <run-id>ab12</run-id>', '> &lt;run-id>ab12&lt;/run-id>'],
+  ]) {
+    context.source = source;
+    assert.equal(vm.runInContext('renderMarkdownSafely(source)', context), 'safe');
+    assert.equal(parsed, expected);
+  }
+});
+
 test('output action tags split into buttons only for configured tags', () => {
   const { context } = client();
   context.text = 'Run <run-id>ab12</run-id> and <other>zz</other> then <run-id>bad value</run-id>.';
