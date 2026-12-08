@@ -2100,6 +2100,62 @@ test('dropdown changes ask before closing editors but not action dialogs', () =>
   assert.notEqual(vm.runInContext("modalState('batch-modal')", context), before);
 });
 
+test('markdown passes blockquotes to the parser while escaping untrusted HTML and entities', () => {
+  const { context } = client();
+  let parsed;
+  context.marked = {parse(source) { parsed = source; return 'parsed'; }};
+  context.postProcessMarkdown = html => { assert.equal(html, 'parsed'); return 'safe'; };
+  for (const [source, expected] of [
+    ['> single', '> single'],
+    ['> outer\n> > nested', '> outer\n> > nested'],
+    ['> [link](https://example.com) and `code`', '> [link](https://example.com) and `code`'],
+    ['> <script>alert(1)</script>', '> &lt;script>alert(1)&lt;/script>'],
+    ['> &lt;script&gt;alert(1)&lt;/script&gt;', '> &amp;lt;script&amp;gt;alert(1)&amp;lt;/script&amp;gt;'],
+    ['> <run-id>ab12</run-id>', '> &lt;run-id>ab12&lt;/run-id>'],
+  ]) {
+    context.source = source;
+    assert.equal(vm.runInContext('renderMarkdownSafely(source)', context), 'safe');
+    assert.equal(parsed, expected);
+  }
+});
+
+test('markdown URL policy permits only explicit safe protocols', () => {
+  const { context } = client();
+  context.URL = URL;
+  context.location = {href:'https://example.test/board'};
+  context.decodeHtmlEntities = value => value.replace(/&#x6a;/gi, 'j').replace(/&#9;/g, '\t').replace(/&#116;/g, 't');
+  for (const href of ['https://example.com', 'http://example.com', 'mailto:person@example.com']) {
+    context.href = href;
+    assert.equal(vm.runInContext('safeMarkdownHref(href)', context), href, href);
+  }
+  context.href = 'h&#116;tp://example.com';
+  assert.equal(vm.runInContext('safeMarkdownHref(href)', context), 'http://example.com');
+  for (const href of ['src/app.js', './file', '../file', '/api/state', '//example.com', '#fragment', 'https:./file', 'https:/api/state', 'javascript:alert(1)', ' JaVaScRiPt:alert(1)', '&#x6a;avascript:alert(1)', 'java&#9;script:alert(1)', 'java\nscript:alert(1)', 'java\tscript:alert(1)', 'data:text/html,x', 'vbscript:msgbox(1)', 'file:///tmp/x', 'blob:https://example.com/id', 'http://[invalid']) {
+    context.href = href;
+    assert.equal(vm.runInContext('safeMarkdownHref(href)', context), null, href);
+  }
+});
+
+test('unsafe markdown links keep action-tag text inert', () => {
+  const { context, document } = client();
+  context.URL = URL;
+  context.location = {href:'https://example.test/board'};
+  context.NodeFilter = {SHOW_TEXT:4};
+  const attributes = {href:'javascript:alert(1)', target:'_blank', rel:'noopener'};
+  const classes = new Set();
+  const link = {textContent:'<run-id>abc</run-id>', getAttribute: name => attributes[name],
+    removeAttribute: name => delete attributes[name], setAttribute: (name, value) => { attributes[name] = value; },
+    classList:{add: name => classes.add(name)}};
+  const text = {data:'<run-id>abc</run-id>', parentElement:{closest: () => link}, replaceWith() { assert.fail('action text in a link must remain inert'); }};
+  document.createElement = tag => tag === 'template' ? {innerHTML:'', content:{querySelectorAll:() => [link]}} : {innerHTML:'', value:''};
+  document.createTreeWalker = () => { let first = true; return {nextNode() { if (first) { first = false; return text; } return null; }}; };
+  vm.runInContext("configCache={projects:[{id:'p'}], output_actions:[{tag:'run-id'}]}; currentProjectId='p'; postProcessMarkdown('html')", context);
+  assert.equal(attributes.href, undefined); assert.equal(attributes.target, undefined); assert.equal(attributes.rel, undefined);
+  assert.equal(attributes.role, 'link'); assert.equal(attributes['aria-disabled'], 'true'); assert.ok(classes.has('unsafe-link'));
+  const css = fs.readFileSync('src/hihive/static/style.css', 'utf8');
+  assert.match(css, /a\.unsafe-link\s*\{[^}]*text-decoration:\s*none[^}]*cursor:\s*default/);
+});
+
 test('output action tags split into buttons only for configured tags', () => {
   const { context } = client();
   context.text = 'Run <run-id>ab12</run-id> and <other>zz</other> then <run-id>bad value</run-id>.';
