@@ -25,7 +25,7 @@ from . import sound
 from .diagnostics import redact
 from .harness import adapter_for
 from .protocol import IDLE_BACKGROUND, protocol_for
-from .runner import LiveRunner, valid_message
+from .runner import LiveRunner, VersionProbeCache, valid_message
 from . import session_import
 
 SAVE_INTERVAL = 2  # seconds between auto-saves (debounced)
@@ -147,6 +147,7 @@ class PoolManager:
         self._templates = {}
         self._output_actions = []
         self._agent_tokens = pj.AgentTokens()
+        self._version_cache = VersionProbeCache()
         self._paused = False
         self._lock = threading.RLock()
         self._running = False
@@ -1577,7 +1578,8 @@ class PoolManager:
                                 args=self._effective_agent_args(task), session_id=task["session_id"],
                                 chdir=self._resolve_work_dir(task), env=child_process_env(), resume=resume,
                                 parent=parent, task_id=task["id"], harness=harness["type"],
-                                diagnostics_path=self._diagnostics_path(task["id"]))
+                                diagnostics_path=self._diagnostics_path(task["id"]),
+                                version_cache=self._version_cache)
             # These values identify this exact task and its project-scoped API access.
             # child_process_env removed any inherited values before they are set here.
             runner.env["HIVE_TOKEN"] = self._agent_tokens.issue(task["project_id"], task["id"], runner)

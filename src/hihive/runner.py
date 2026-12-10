@@ -23,6 +23,9 @@ GUARDIAN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "guardian.py
 MAX_MESSAGE = 262_144
 MAX_PENDING = 100
 PI_COMPACTION_ALLOWANCE = 300
+VERSION_CHECK_TIMEOUT = 30
+VERSION_CACHE_TTL = 60
+VERSION_FAILURE_CACHE_TTL = 1
 
 
 def clock():
@@ -48,13 +51,72 @@ class _Exited(Exception):
     """Internal: the child exited and both channels are closed."""
 
 
+class _VersionProbeFailed(HiveError):
+    def __init__(self, message, output=b"", cached=False):
+        super().__init__(message)
+        self.output, self.cached = output, cached
+
+
+class VersionProbeCache:
+    """Share a recent version probe across equivalent concurrent runner starts."""
+
+    def __init__(self, ttl=VERSION_CACHE_TTL):
+        self.ttl = ttl
+        self._condition = threading.Condition()
+        self._entries = {}
+        self._probing = set()
+
+    def get_or_probe(self, key, probe, cancelled=lambda: False):
+        with self._condition:
+            while True:
+                if cancelled():
+                    raise HiveError("Harness version check cancelled")
+                current = clock()
+                for stale_key in [candidate for candidate, entry in self._entries.items()
+                                  if entry[0] <= current]:
+                    self._entries.pop(stale_key, None)
+                entry = self._entries.get(key)
+                if entry and entry[0] > clock():
+                    if entry[2]:
+                        raise _VersionProbeFailed(entry[2], entry[1], cached=True)
+                    return entry[1], True
+                self._entries.pop(key, None)
+                if key not in self._probing:
+                    self._probing.add(key)
+                    break
+                self._condition.wait(0.05)
+        try:
+            value = probe()
+        except _VersionProbeFailed as error:
+            with self._condition:
+                if str(error) != "Harness version check cancelled":
+                    self._entries[key] = (clock() + VERSION_FAILURE_CACHE_TTL, error.output, str(error))
+                self._probing.remove(key)
+                self._condition.notify_all()
+            raise
+        except Exception as error:
+            with self._condition:
+                if str(error) != "Harness version check cancelled":
+                    self._entries[key] = (clock() + VERSION_FAILURE_CACHE_TTL, b"", str(error))
+                self._probing.remove(key)
+                self._condition.notify_all()
+            raise
+        with self._condition:
+            self._entries[key] = (clock() + self.ttl, value, None)
+            self._probing.remove(key)
+            self._condition.notify_all()
+        return value, False
+
+
 class LiveRunner:
     def __init__(self, protocol, command, args, session_id, chdir, env=None, resume=False, parent=None,
-                 idle_timeout=60, receipt_timeout=30, task_id=None, harness=None, diagnostics_path=None):
+                 idle_timeout=60, receipt_timeout=30, task_id=None, harness=None, diagnostics_path=None,
+                 version_cache=None, version_timeout=VERSION_CHECK_TIMEOUT):
         self.protocol, self.command, self.args = protocol, command, list(args)
         self.session_id, self.chdir, self.env = session_id, chdir, env or {}
         self.resume, self.parent, self.idle_timeout = resume, parent, idle_timeout
         self.receipt_timeout = receipt_timeout
+        self.version_cache, self.version_timeout = version_cache, version_timeout
         self.pid = None
         self.activity_version = 0
         self._stop_id = str(uuid.uuid4())
@@ -382,13 +444,13 @@ class LiveRunner:
             os.set_blocking(stream.fileno(), False)
         return process
 
-    def _verify_version(self):
+    def _probe_version(self):
         process = self._spawn_guardian([self.command, *self.args, "--version"])
         output = bytearray()
         streams = [process.stdout, process.stderr]
         exited = False
         try:
-            deadline = clock() + 10
+            deadline = clock() + self.version_timeout
             while True:
                 with self._lock:
                     if self._state == "closing":
@@ -411,14 +473,10 @@ class LiveRunner:
                     exited = True
                     if status != 0:
                         raise HiveError(f"Harness version check failed (exit {status})")
-                    break
-            text = output.decode("utf-8", "replace")
-            self._diagnostics.binary_version = find_version(text)
-            self._diagnose("version_check", context=bytes(output))
-            self.protocol.check_version(text)
-        except Exception:
+                    return bytes(output)
+        except Exception as error:
             self._version_failure_output = bytes(output)
-            raise
+            raise _VersionProbeFailed(str(error), bytes(output)) from error
         finally:
             self._diagnose("version_probe_output", context=bytes(output))
             if not exited:
@@ -430,6 +488,34 @@ class LiveRunner:
             _close(process.stdin)
             _close(process.stdout)
             _close(process.stderr)
+
+    def _verify_version(self):
+        if self.version_cache:
+            probe_env = tuple(sorted((key, value) for key, value in self.env.items()
+                                     if key not in ("HIVE_TOKEN", "HIVE_TASK_ID")))
+            key = (self.command, tuple(self.args), os.path.realpath(self.chdir), probe_env)
+            try:
+                output, cached = self.version_cache.get_or_probe(
+                    key, self._probe_version, cancelled=lambda: self.state == "closing")
+            except _VersionProbeFailed as error:
+                self._version_failure_output = error.output
+                if error.cached:
+                    self._diagnose("version_probe_output_cached", context=error.output)
+                raise
+        else:
+            output, cached = self._probe_version(), False
+        with self._lock:
+            if self._state == "closing":
+                raise HiveError("Harness version check cancelled")
+        text = output.decode("utf-8", "replace")
+        self._diagnostics.binary_version = find_version(text)
+        try:
+            self.protocol.check_version(text)
+        except Exception:
+            self._version_failure_output = output
+            self._diagnose("version_check_cached" if cached else "version_check", context=output)
+            raise
+        self._diagnose("version_check_cached" if cached else "version_check", context=output)
 
     def _run(self):
         status = None
