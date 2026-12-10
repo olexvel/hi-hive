@@ -12,7 +12,7 @@ import pytest
 from hihive import HiveError
 from hihive.diagnostics import redact
 from hihive.protocol import ClaudeStreamProtocol, LiveProtocol, PiRpcProtocol, protocol_for
-from hihive.runner import GUARDIAN, LiveRunner
+from hihive.runner import GUARDIAN, LiveRunner, VersionProbeCache
 from conftest import FIXTURE, TESTS, alive, touch, wait_until
 
 
@@ -551,6 +551,25 @@ def test_unsupported_binary_version_is_a_visible_startup_error(h):
     assert not os.path.exists(h.path("pid"))
 
 
+def test_cached_unsupported_version_keeps_probe_diagnostics(test_dir):
+    cache = VersionProbeCache()
+    args = [FIXTURE, "--fake-root", test_dir, "--fake-case", "old-version"]
+    paths = [os.path.join(test_dir, f"version-{index}.jsonl") for index in range(2)]
+
+    for path in paths:
+        runner = LiveRunner(protocol=PiRpcProtocol(), command=sys.executable, args=args,
+                            session_id=str(uuid.uuid4()), chdir=test_dir,
+                            diagnostics_path=path, version_cache=cache)
+        with pytest.raises(HiveError, match="requires 0.87.1"):
+            runner._verify_version()
+        assert runner._version_failure_output
+
+    with open(paths[1]) as file:
+        records = [json.loads(line) for line in file]
+    assert [record["kind"] for record in records] == ["version_check_cached"]
+    assert records[0]["context"]["bytes"] > 0
+
+
 def test_errors_redact_credentials_and_full_input_text():
     prompt = "PRIVATE_PROMPT\nSECOND_LINE"
     redacted = redact(f"Bearer secret sk-secret api_key=SECRET {prompt}", prompts=[prompt])
@@ -586,6 +605,104 @@ def test_subprocess_failure_excerpt_is_visible_but_not_journaled(h, phase):
     assert "Bridge failed" not in journal
     assert "secret-value" not in journal
     assert "sha256" in journal
+
+
+def test_concurrent_version_probes_share_one_result():
+    cache = VersionProbeCache(ttl=60)
+    barrier = threading.Barrier(6)
+    lock = threading.Lock()
+    calls = 0
+    results = []
+
+    def probe():
+        nonlocal calls
+        with lock:
+            calls += 1
+        time.sleep(0.1)
+        return b"1.5.2\n"
+
+    def worker():
+        barrier.wait()
+        results.append(cache.get_or_probe(("pi", ()), probe))
+
+    threads = [threading.Thread(target=worker) for _ in range(6)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(2)
+
+    assert all(not thread.is_alive() for thread in threads)
+    assert calls == 1
+    assert sorted(cached for output, cached in results) == [False, True, True, True, True, True]
+    assert all(output == b"1.5.2\n" for output, cached in results)
+
+
+def test_concurrent_version_probe_failure_is_shared():
+    cache = VersionProbeCache(ttl=60)
+    barrier = threading.Barrier(6)
+    lock = threading.Lock()
+    calls = 0
+    errors = []
+
+    def probe():
+        nonlocal calls
+        with lock:
+            calls += 1
+        time.sleep(0.1)
+        raise HiveError("probe failed")
+
+    def worker():
+        barrier.wait()
+        try:
+            cache.get_or_probe(("pi", ()), probe)
+        except HiveError as error:
+            errors.append(str(error))
+
+    threads = [threading.Thread(target=worker) for _ in range(6)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(2)
+
+    assert all(not thread.is_alive() for thread in threads)
+    assert calls == 1
+    assert errors == ["probe failed"] * 6
+
+
+def test_version_probe_waiter_can_cancel():
+    cache = VersionProbeCache(ttl=60)
+    started = threading.Event()
+    release = threading.Event()
+    cancelled = threading.Event()
+
+    def probe():
+        started.set()
+        release.wait(2)
+        return b"1.5.2\n"
+
+    owner = threading.Thread(target=lambda: cache.get_or_probe(("pi", ()), probe))
+    owner.start()
+    assert started.wait(1)
+    with pytest.raises(HiveError, match="cancelled"):
+        cancelled.set()
+        cache.get_or_probe(("pi", ()), probe, cancelled=cancelled.is_set)
+    release.set()
+    owner.join(2)
+    assert not owner.is_alive()
+
+
+def test_version_probe_cache_expires():
+    cache = VersionProbeCache(ttl=0)
+    calls = 0
+
+    def probe():
+        nonlocal calls
+        calls += 1
+        return b"1.5.2\n"
+
+    assert cache.get_or_probe(("pi", ()), probe)[1] is False
+    assert cache.get_or_probe(("pi", ()), probe)[1] is False
+    assert calls == 2
 
 
 def test_version_and_conflicting_flags():
