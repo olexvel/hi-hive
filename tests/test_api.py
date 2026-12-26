@@ -161,6 +161,17 @@ def test_task_label_is_cleaned_and_missing_or_empty_labels_are_rejected(api):
     assert response.json()["error"] == "Task not found"
 
 
+@pytest.mark.parametrize('status', ['queued', 'running', 'reviewing', 'completed', 'failed', 'cancelled'])
+def test_task_label_updates_all_states_without_changing_lifecycle(api, status):
+    api.task['status'] = status
+    before_version = api.pool.version
+    response = api.client.post(f'/api/tasks/{api.task_id}/label', json={'label': '  A   new\nname  '}, headers=TRUSTED)
+    assert response.status_code == 200
+    assert response.json()['label'] == 'A new name'
+    assert api.task['status'] == status
+    assert api.pool.version > before_version
+
+
 def test_delete_running_task_returns_warning_without_cancelling(api):
     api.task["status"] = "running"
     response = api.client.delete(f"/api/tasks/{api.task_id}", headers=TRUSTED)

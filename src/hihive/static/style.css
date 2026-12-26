@@ -964,6 +964,9 @@ button.icon-btn.chat-stop-btn { width: 20px; height: 20px; min-height: 20px; pad
   justify-content: flex-end;
   gap: 8px;
 }
+.rename-task-modal { width: 380px; }
+.rename-task-error { color: var(--error); font-size: 12px; overflow-wrap: anywhere; margin-top: 6px; }
+.rename-task-error:empty { display: none; }
 .import-footer { flex-wrap: wrap; }
 .import-footer-spacer { flex: 1; }
 .import-status { font-size: 12px; overflow-wrap: anywhere; }

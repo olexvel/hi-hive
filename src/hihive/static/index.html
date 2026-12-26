@@ -115,6 +115,7 @@
         <button class="icon-btn" id="detail-menu-btn" onclick="toggleDetailMenu()" onkeydown="detailMenuTriggerKey(event)" aria-haspopup="menu"
                 aria-expanded="false" aria-controls="detail-menu" title="More actions" aria-label="More actions">⋯</button>
         <div class="menu hidden" id="detail-menu" role="menu" onkeydown="detailMenuKey(event)">
+          <button role="menuitem" onclick="closeDetailMenu();openRenameTask(selectedTaskId, document.getElementById('detail-menu-btn'))">Rename…</button>
           <button role="menuitem" id="detail-done-btn" onclick="closeDetailMenu();toggleDone(selectedTaskId)">Mark done</button>
           <button role="menuitem" id="detail-fork-btn" onclick="closeDetailMenu();openForkTask(selectedTaskId)">Fork…</button>
           <button role="menuitem" id="copy-task-id-btn" onclick="copyTaskId()">Copy task ID</button>
@@ -620,6 +621,27 @@
 <div class="session-overlay hidden" id="session-overlay">
   <button class="icon-btn session-close-btn" onclick="closeSession()" aria-label="Close session">✕</button>
   <div id="session-frame-host" class="session-frame-host"></div>
+</div>
+
+<!-- Rename task -->
+<div class="modal-overlay hidden" id="rename-task-modal">
+  <div class="modal rename-task-modal" role="dialog" aria-modal="true" aria-labelledby="rename-task-title">
+    <div class="modal-header">
+      <h3 id="rename-task-title">Rename task</h3>
+      <button class="icon-btn" type="button" aria-label="Close" onclick="closeRenameTask()">✕</button>
+    </div>
+    <form onsubmit="event.preventDefault();saveRenameTask()">
+      <div class="modal-body">
+        <label for="rename-task-input">Task name</label>
+        <input type="text" id="rename-task-input" maxlength="200" aria-describedby="rename-task-error" oninput="clearRenameError()">
+        <div class="rename-task-error" id="rename-task-error" role="status" aria-live="polite"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" onclick="closeRenameTask()">Cancel</button>
+        <button class="primary" type="submit" id="rename-task-save">Rename</button>
+      </div>
+    </form>
+  </div>
 </div>
 
 <!-- Message Modal -->

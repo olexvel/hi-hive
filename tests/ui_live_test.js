@@ -1078,6 +1078,73 @@ test('responsive Results layout clamps widths and caps nested cards', () => {
   assert.match(html, /placeholder="Search…"/);
 });
 
+test('rename dialog opens for each task state and keeps a draft through detail updates', () => {
+  const html = fs.readFileSync('src/hihive/static/index.html', 'utf8');
+  assert.match(html, /id="detail-menu"[^]*?Rename…[^]*?id="detail-done-btn"/);
+  assert.match(html, /id="rename-task-input" maxlength="200"/);
+  assert.match(html, /<form onsubmit="event.preventDefault\(\);saveRenameTask\(\)">/);
+  const css = fs.readFileSync('src/hihive/static/style.css', 'utf8');
+  assert.match(css, /\.rename-task-modal\s*\{\s*width:\s*380px/);
+  const { context, document } = client();
+  context.openModal = () => {};
+  const input = document.getElementById('rename-task-input');
+  let focused = 0, selected = 0;
+  input.focus = () => { focused++; }; input.select = () => { selected++; };
+  for (const status of ['queued', 'running', 'reviewing', 'completed', 'failed', 'cancelled']) {
+    context.task = {id:'t', label:'Old name', status};
+    vm.runInContext("state.queue=[]; state.workers=[]; state.results=[task]; openRenameTask('t')", context);
+    assert.equal(input.value, 'Old name');
+    input.value = 'Draft';
+    vm.runInContext('renderDetail(task)', context);
+    assert.equal(input.value, 'Draft');
+  }
+  assert.equal(focused, 6); assert.equal(selected, 6);
+});
+
+test('rename validates, prevents duplicate saves and applies the server label', async () => {
+  const { context, document } = client();
+  context.openModal = () => {}; context.closeModal = () => {};
+  context.render = () => {}; context.poll = async () => true;
+  context.opener = {isConnected:true, focus() { document.activeElement = this; }};
+  const input = document.getElementById('rename-task-input');
+  input.select = () => {};
+  vm.runInContext("state.queue=[]; state.workers=[]; state.results=[{id:'t',label:'Old'}]; fullState.queue=[]; fullState.workers=[]; fullState.results=[{id:'t',label:'Old'}]; openRenameTask('t', opener)", context);
+  let requests = 0, finish;
+  context.fetch = (_url, options) => { requests++; assert.equal(JSON.parse(options.body).label, 'New name'); return new Promise(resolve => { finish = resolve; }); };
+  input.value = '  '; await vm.runInContext('saveRenameTask()', context);
+  assert.equal(requests, 0); assert.match(document.getElementById('rename-task-error').textContent, /Enter a task name/);
+  input.value = 'Old'; await vm.runInContext('saveRenameTask()', context);
+  assert.equal(requests, 0); assert.equal(document.activeElement, context.opener);
+  vm.runInContext("openRenameTask('t', opener)", context);
+  input.value = '  New   name  ';
+  const pending = vm.runInContext('saveRenameTask()', context);
+  await vm.runInContext('saveRenameTask()', context);
+  assert.equal(requests, 1);
+  finish({ok:true,json:async () => ({label:'New name'})}); await pending;
+  assert.equal(vm.runInContext('state.results[0].label', context), 'New name');
+  assert.equal(vm.runInContext('fullState.results[0].label', context), 'New name');
+  assert.equal(document.activeElement, context.opener);
+});
+
+test('rename preserves the draft and reports failure or missing task inline', async () => {
+  const { context, document } = client();
+  context.openModal = () => {}; context.closeModal = () => assert.fail('failure must keep dialog open');
+  document.getElementById('rename-task-input').select = () => {};
+  vm.runInContext("state.queue=[]; state.workers=[]; state.results=[{id:'t',label:'Old'}]; openRenameTask('t')", context);
+  const input = document.getElementById('rename-task-input'); input.value = 'Draft';
+  for (const response of [{ok:false,status:404,json:async () => ({error:'Task not found'})}, {ok:false,status:500,json:async () => ({error:'Unavailable'})}, null]) {
+    context.fetch = async () => { if (!response) throw new Error('offline'); return response; };
+    await vm.runInContext('saveRenameTask()', context);
+    assert.equal(input.value, 'Draft');
+    assert.match(document.getElementById('rename-task-error').textContent, response?.status === 404 ? /no longer exists/ : /Could not rename task/);
+  }
+  vm.runInContext('state.results=[]', context);
+  context.fetch = () => assert.fail('a missing task must not be sent');
+  await vm.runInContext('saveRenameTask()', context);
+  assert.equal(input.value, 'Draft');
+  assert.match(document.getElementById('rename-task-error').textContent, /no longer exists/);
+});
+
 test('narrow action menu supports keyboard, focus return, positioning, and conditional actions', () => {
   const { context, document } = client();
   const children = [];
@@ -1100,7 +1167,7 @@ test('narrow action menu supports keyboard, focus return, positioning, and condi
   vm.runInContext('state = snapshot', context);
   context.event = { currentTarget: context.trigger, key: 'ArrowDown', stopPropagation() {}, preventDefault() {} };
   vm.runInContext("resultMenuTriggerKey(event, 'task', false)", context);
-  assert.deepEqual(children.map(item => item.textContent), ['Mark done', 'Fork…', 'Continue', 'Retry', 'Delete']);
+  assert.deepEqual(children.map(item => item.textContent), ['Rename…', 'Mark done', 'Fork…', 'Continue', 'Retry', 'Delete']);
   assert.equal(menu.id, 'result-menu-task');
   assert.equal(attributes['aria-expanded'], 'true');
   assert.equal(document.activeElement, children[0]);
@@ -1116,7 +1183,7 @@ test('narrow action menu supports keyboard, focus return, positioning, and condi
   assert.equal(document.activeElement, context.trigger);
   assert.equal(attributes['aria-expanded'], 'false');
   context.event.key = 'ArrowUp'; vm.runInContext("resultMenuTriggerKey(event, 'task', true)", context);
-  assert.deepEqual(children.map(item => item.textContent), ['Mark done', 'Fork…', 'Continue', 'Delete']);
+  assert.deepEqual(children.map(item => item.textContent), ['Rename…', 'Mark done', 'Fork…', 'Continue', 'Delete']);
   assert.equal(document.activeElement, children.at(-1));
   context.event.key = 'Tab'; vm.runInContext('resultMenuKey(event)', context);
   assert.equal(document.activeElement, context.trigger);

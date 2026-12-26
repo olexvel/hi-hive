@@ -300,6 +300,8 @@ def test_an_agent_token_sees_and_starts_tasks_only_in_its_project(api, setup):
     assert [t["id"] for t in state["queue"]] == [own]
     assert api.call("GET", f"/api/tasks/{other}", api.agent).status_code == 404
     assert api.call("POST", f"/api/tasks/{other}/cancel", api.agent, json={}).status_code == 404
+    denied = api.call("POST", f"/api/tasks/{other}/label", api.agent, json={"label": "Wrong project"})
+    assert denied.status_code == 404
     relabelled = api.call("POST", f"/api/tasks/{own}/label", api.agent, json={"label": "Agent label"})
     assert relabelled.status_code == 200
     assert setup.pool.task_detail(own)["label"] == "Agent label"

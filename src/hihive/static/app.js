@@ -812,6 +812,7 @@ function openResultCardMenu(event, id, hasChildren, last = false) {
   menu.id = `result-menu-${id}`;
   menu.innerHTML = '';
   const items = [
+    ['Rename…', () => openRenameTask(id, trigger)],
     [task.done ? 'Mark not done' : 'Mark done', () => toggleDone(id)],
     ['Fork…', () => openForkTask(id)],
     ...(['failed', 'cancelled'].includes(task.status) ? [['Continue', () => continueTask(id)]] : []),
@@ -1557,6 +1558,85 @@ function detailTabKey(event) {
     (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
   tabs[next]?.focus();
   if (tabs[next]) switchDetailTab(tabs[next].textContent.toLowerCase());
+}
+
+let renameTaskId = null;
+let renameOriginal = '';
+let renameOpener = null;
+let renameBusy = false;
+
+function openRenameTask(id, opener = document.activeElement) {
+  const task = findTask(id);
+  if (!task) return;
+  renameTaskId = id;
+  renameOriginal = task.label || '';
+  renameOpener = opener;
+  const input = document.getElementById('rename-task-input');
+  input.value = renameOriginal;
+  clearRenameError();
+  openModal('rename-task-modal');
+  input.focus();
+  input.select();
+}
+
+function clearRenameError() {
+  document.getElementById('rename-task-error').textContent = '';
+  document.getElementById('rename-task-input').removeAttribute('aria-invalid');
+}
+
+function closeRenameTask() {
+  if (renameBusy) return;
+  closeModal('rename-task-modal');
+  if (renameOpener?.isConnected) renameOpener.focus();
+  else if (selectedTaskId === renameTaskId) document.getElementById('detail-title').focus();
+  else document.getElementById('results-search').focus();
+  renameTaskId = null;
+  renameOpener = null;
+}
+
+async function saveRenameTask() {
+  if (renameBusy || !renameTaskId) return;
+  const id = renameTaskId;
+  const input = document.getElementById('rename-task-input');
+  const label = input.value.replace(/\s+/g, ' ').trim();
+  const error = document.getElementById('rename-task-error');
+  clearRenameError();
+  if (!findTask(id)) {
+    error.textContent = 'This task no longer exists. Close this dialog and refresh the page.';
+    return;
+  }
+  if (!label) {
+    error.textContent = 'Enter a task name.';
+    input.setAttribute('aria-invalid', 'true');
+    input.focus();
+    return;
+  }
+  if (label === renameOriginal.replace(/\s+/g, ' ').trim()) { closeRenameTask(); return; }
+  renameBusy = true;
+  document.getElementById('rename-task-save').disabled = true;
+  try {
+    const response = await fetch(`/api/tasks/${encodeURIComponent(id)}/label`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({label})
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      error.textContent = response.status === 404 ? 'This task no longer exists. Close this dialog and refresh the page.'
+        : `Could not rename task: ${result.error || 'try again'}.`;
+      return;
+    }
+    for (const snapshot of [fullState, state]) {
+      for (const task of boardTasks(snapshot)) if (task.id === id) task.label = result.label;
+    }
+    render();
+    renameBusy = false;
+    closeRenameTask();
+    void poll();
+  } catch (_) {
+    error.textContent = 'Could not rename task. Check the connection and try again.';
+  } finally {
+    renameBusy = false;
+    document.getElementById('rename-task-save').disabled = false;
+  }
 }
 
 function detailMenuItems() {
@@ -3346,6 +3426,7 @@ function closeModal(id) {
 
 async function requestCloseModal(id) {
   if (id === 'add-task-modal' && importBusy) return;
+  if (id === 'rename-task-modal') return closeRenameTask();
   if (id === 'delete-project-modal') return closeDeleteProjectModal();
   const snapshot = modalSnapshots.get(id);
   if (snapshot !== undefined && snapshot !== modalState(id) &&
