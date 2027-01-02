@@ -1895,6 +1895,44 @@ test('server failures remain visible and preserve the retry message ID', async (
   assert.equal(ids[0], ids[1]);
 });
 
+test('failed and cancelled result cards show status without failure excerpts', () => {
+  const { context } = client();
+  for (const status of ['failed', 'cancelled']) {
+    context.task = {id:'task', label:'Task', status, summary:'"error": {'};
+    const html = vm.runInContext('renderResultCard(task, 0, new Map())', context);
+    assert.match(html, new RegExp(`status-${status}`));
+    assert.doesNotMatch(html, /result-summary|&quot;error&quot;|"error"/);
+  }
+});
+
+test('failed follow-up shows the complete escaped failure after the conversation', () => {
+  const { context, document } = client();
+  context.task = {id:'task', status:'failed', label:'Task', failure_details:'OAuth refresh failed\n{"error": {"message": "<invalid>"}}\n', messages:[
+    {role:'user',kind:'initial',content:'original'},
+    {role:'assistant',kind:'initial',content:'Earlier answer'},
+    {role:'user',kind:'follow_up',content:'Latest question'}
+  ]};
+  vm.runInContext("currentDetailTab='output'; renderDetail(task)", context);
+  const html = document.getElementById('detail-body').innerHTML;
+  assert.ok(html.indexOf('Latest question') < html.indexOf('OAuth refresh failed'));
+  assert.match(html, /OAuth refresh failed\n\{"error": \{"message": "&lt;invalid&gt;"\}\}\n/);
+  assert.match(html, /<div class="section-label">Failure<\/div>/);
+  assert.doesNotMatch(html, /<invalid>/);
+});
+
+test('duplicate failure answers and ordinary cancellations do not add failure boxes', () => {
+  const { context, document } = client();
+  context.task = {id:'task', status:'failed', label:'Task', failure_details:'Same failure', messages:[{role:'assistant',kind:'initial',content:'Same failure'}]};
+  vm.runInContext("currentDetailTab='output'; renderDetail(task)", context);
+  assert.doesNotMatch(document.getElementById('detail-body').innerHTML, /section-label">Failure/);
+  context.task.messages = [{role:'system',kind:'notice',content:'Runner stopped: Same failure'}];
+  vm.runInContext('renderDetail(task)', context);
+  assert.equal((document.getElementById('detail-body').innerHTML.match(/Same failure/g) || []).length, 1);
+  context.task.status = 'cancelled'; context.task.failure_details = 'Task was cancelled.'; context.task.messages = [];
+  vm.runInContext('renderDetail(task)', context);
+  assert.doesNotMatch(document.getElementById('detail-body').innerHTML, /section-label">Failure/);
+});
+
 test('background runner errors and message rejection reasons appear escaped in detail', () => {
   const { context, document } = client();
   context.task = { id: 'task', status: 'failed', label: 'Task', output: '',
@@ -2114,6 +2152,25 @@ test('chat follows new output only when already at the bottom', () => {
   vm.runInContext('jumpToLatest()', context);
   assert.equal(body.scrollTop, 1600);
   assert.equal(document.getElementById('chat-jump-latest').style.display, 'none');
+});
+
+test('new run failures follow the bottom only when the reader was pinned', () => {
+  for (const pinned of [true, false]) {
+    const { context, document } = client();
+    const body = document.getElementById('detail-body');
+    let html = '';
+    Object.assign(body, {scrollHeight:1000, clientHeight:400, scrollTop:0});
+    Object.defineProperty(body, 'innerHTML', {get() { return html; }, set(value) { html=value; body.scrollHeight += 200; body.scrollTop=0; }});
+    context.task = {id:'task', status:'completed', messages:[{role:'user',kind:'follow_up',content:'Question'}]};
+    vm.runInContext('renderDetail(task)', context);
+    body.scrollTop = pinned ? 800 : 150;
+    vm.runInContext('onDetailScroll()', context);
+    context.task.status = 'failed'; context.task.failure_details = 'OAuth refresh failed';
+    vm.runInContext('renderDetail(task)', context);
+    assert.match(html, /OAuth refresh failed/);
+    assert.equal(body.scrollTop, pinned ? 1400 : 150);
+    if (!pinned) assert.equal(document.getElementById('chat-jump-latest').style.display, '');
+  }
 });
 
 test('delayed content growth follows only while pinned', () => {

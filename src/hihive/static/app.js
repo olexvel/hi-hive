@@ -1165,9 +1165,6 @@ function renderResultCard(t, depth, childrenByParent) {
   const duration = !t.imported_session && t.started_at && t.completed_at
     ? formatDuration(new Date(t.started_at), new Date(t.completed_at))
     : '';
-  const summary = (t.status === 'failed' || t.status === 'cancelled') && t.summary
-    ? `<div class="result-summary">${esc(t.summary)}</div>`
-    : '';
   const doneClass = t.done ? ' task-done' : '';
   const doneIcon = t.done ? '●' : '○';
   const doneTitle = t.done ? 'Mark not done' : 'Mark done';
@@ -1200,7 +1197,6 @@ function renderResultCard(t, depth, childrenByParent) {
         ${isCollapsed ? replyFactsHtml(descendantReplyFacts(t.id, childrenByParent), ' in fork') : ''}
         ${forksLabel}
       </div>
-      ${summary}
       <div class="actions">
         <button class="icon-btn small card-action done-btn${t.done ? ' is-done' : ''}" onclick="event.stopPropagation();toggleDone('${t.id}')" title="${doneTitle}" aria-label="${doneTitle}">${doneIcon}</button>
         <button class="icon-btn small card-action" onclick="event.stopPropagation();openForkTask('${t.id}')" title="Fork" aria-label="Fork">⑂</button>
@@ -1473,27 +1469,16 @@ function renderDetail(task) {
   switch (currentDetailTab) {
     case 'output': {
       let html = '';
-      const failureDetails = (task.failure_details || '').trim();
+      const failureDetails = task.failure_details || '';
 
       // The initial prompt has its own tab. All answers and subsequent inputs
       // stay in conversation order, including steering before the first answer.
       const messages = (task.messages || []).filter(m =>
         !(m.role === 'user' && m.kind === 'initial') && m.delivery !== 'scheduled');
 
-      // Restored tasks can use their last answer as the failure text; showing
-      // it again in the Failure box would only repeat it.
-      const failureShownAsAnswer = messages.some(m =>
-        m.role === 'assistant' && (m.content || '').trim() === failureDetails);
-      if ((task.status === 'failed' || task.status === 'cancelled') && failureDetails && !failureShownAsAnswer) {
-        html += `<div class="error-block">
-          <div class="section-label">Failure</div>
-          <pre class="error-pre">${esc(failureDetails)}</pre>
-        </div>`;
-        html += `<hr class="section-divider">`;
-      }
       if (task.imported_session && !messages.some(m => m.role === 'assistant' && m.kind === 'initial' && (m.content || '').trim())) {
         html += '<pre>(No readable answer)</pre>';
-      } else if (!task.imported_session && !messages.some(m => m.role === 'assistant')) {
+      } else if (!task.imported_session && !messages.some(m => m.role === 'assistant') && !failureDetails.trim()) {
         html += '<pre>No output yet...</pre>';
       }
       if (messages.length > 0) {
@@ -1511,6 +1496,20 @@ function renderDetail(task) {
             </div>
           `;
         }).join('');
+      }
+      // Keep a run failure next to the latest conversation, where follow-ups end.
+      // Restored tasks may already show the same text as an answer.
+      const failureShownAsAnswer = messages.some(m =>
+        m.role === 'assistant' && (m.content || '').trim() === failureDetails.trim());
+      const last = messages.at(-1);
+      const failureShownAsNotice = last?.role === 'system' && last.kind === 'notice'
+        && last.content === `Runner stopped: ${failureDetails}`;
+      const ordinaryCancellation = task.status === 'cancelled' && failureDetails.trim() === 'Task was cancelled.';
+      if ((task.status === 'failed' || task.status === 'cancelled') && failureDetails.trim() && !ordinaryCancellation && !failureShownAsAnswer && !failureShownAsNotice) {
+        html += `<div class="error-block">
+          <div class="section-label">${task.status === 'cancelled' ? 'Cancellation' : 'Failure'}</div>
+          <pre class="error-pre">${esc(failureDetails)}</pre>
+        </div>`;
       }
 
       const wrappedHtml = `<div class="chat-history">${html}</div>`;

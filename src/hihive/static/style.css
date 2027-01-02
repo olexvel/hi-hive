@@ -339,15 +339,6 @@ button.toggle.is-on:not(:disabled):not([aria-disabled="true"]):hover { backgroun
 }
 .message-count svg { flex-shrink: 0; }
 
-.result-summary {
-  margin-top: 7px;
-  font-size: 12px;
-  color: var(--text-dim);
-  line-height: 1.4;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
 .task-card .actions {
   position: absolute;
   right: 8px;
