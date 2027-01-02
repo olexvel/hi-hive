@@ -1933,6 +1933,31 @@ test('duplicate failure answers and ordinary cancellations do not add failure bo
   assert.doesNotMatch(document.getElementById('detail-body').innerHTML, /section-label">Failure/);
 });
 
+test('unknown delivery is a separate associated line before the concrete runner failure', () => {
+  const { context, document } = client();
+  const failure = 'Claude result lacks plural input association\nNo conversation found with session ID: example';
+  context.task = {id:'task',status:'failed',label:'Task',failure_details:failure,messages:[
+    {role:'user',kind:'follow_up',content:'so on which port it was found?',delivery:'unknown',error:'Transport lost; not automatically resent'},
+    {role:'system',kind:'notice',content:`Runner stopped: ${failure}`}
+  ]};
+  vm.runInContext("currentDetailTab='output'; renderDetail(task)", context);
+  const html = document.getElementById('detail-body').innerHTML;
+  assert.match(html, /aria-describedby="chat-delivery-note-0"/);
+  assert.match(html, /class="chat-content">so on which port it was found\?<\/div>\s*<\/div>\s*<div class="chat-delivery-note" id="chat-delivery-note-0" role="note">Message delivery is unknown; it was not resent\.<\/div>/);
+  assert.equal((html.match(/Message delivery is unknown/g) || []).length, 1);
+  assert.doesNotMatch(html, /Transport lost; not automatically resent/);
+  assert.ok(html.indexOf('Message delivery is unknown') < html.indexOf('Runner stopped:'));
+  assert.match(html, /No conversation found with session ID: example/);
+});
+
+test('user message errors stay escaped and outside the bubble', () => {
+  const { context, document } = client();
+  context.task = {id:'task',status:'failed',messages:[{role:'user',kind:'follow_up',content:'Hello <world>',delivery:'rejected',error:'rejected <reason>'}]};
+  vm.runInContext("currentDetailTab='output'; renderDetail(task)", context);
+  const html = document.getElementById('detail-body').innerHTML;
+  assert.match(html, /class="chat-content">Hello &lt;world&gt;<\/div>\s*<\/div>\s*<div class="chat-delivery-note"[^>]*role="alert">rejected &lt;reason&gt;/);
+});
+
 test('background runner errors and message rejection reasons appear escaped in detail', () => {
   const { context, document } = client();
   context.task = { id: 'task', status: 'failed', label: 'Task', output: '',

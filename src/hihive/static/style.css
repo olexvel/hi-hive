@@ -834,6 +834,7 @@ button.toggle.is-on:not(:disabled):not([aria-disabled="true"]):hover { backgroun
   padding: 8px 12px;
 }
 .chat-message.assistant { padding: 0; }
+.chat-delivery-note { margin: -8px 12px 12px; color: var(--text-muted); font-size: 12px; overflow-wrap: anywhere; }
 .chat-message .chat-role {
   font-size: 11px;
   color: var(--text-muted);
