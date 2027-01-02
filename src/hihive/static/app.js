@@ -1482,18 +1482,22 @@ function renderDetail(task) {
         html += '<pre>No output yet...</pre>';
       }
       if (messages.length > 0) {
-        html += messages.map(m => {
+        html += messages.map((m, index) => {
           const isPending = m.delivery === 'pending';
           const isCancelled = m.delivery === 'cancelled';
           const isMarkdown = m.role === 'assistant' && typeof marked !== 'undefined';
           const content = isMarkdown ? renderMarkdownSafely(m.content) : esc(m.content);
           const statusSuffix = isPending ? ' (sending...)' : (isCancelled ? ' (cancelled)' : '');
+          const userNote = m.role === 'user' ? (m.delivery === 'unknown'
+            ? 'Message delivery is unknown; it was not resent.' : (m.error || statusSuffix.trim())) : '';
+          const noteId = `chat-delivery-note-${index}`;
           return `
-            <div class="chat-message ${m.role}${isCancelled ? ' cancelled' : ''}">
+            <div class="chat-message ${m.role}${isCancelled ? ' cancelled' : ''}"${userNote ? ` aria-describedby="${noteId}"` : ''}>
               <div class="chat-role" onclick="toggleMessageTimestamp(event)">${chatRoleLabel(m)}${messageTimestampHtml(m.timestamp)}</div>
-              <div class="chat-content${isMarkdown ? ' rendered-output' : ''}${isPending ? ' pending' : ''}">${content}${statusSuffix}</div>
-              ${m.error ? `<div class="error-block" role="alert">${esc(m.error)}</div>` : ''}
+              <div class="chat-content${isMarkdown ? ' rendered-output' : ''}${isPending ? ' pending' : ''}">${content}${m.role === 'user' ? '' : statusSuffix}</div>
+              ${m.role !== 'user' && m.error ? `<div class="error-block" role="alert">${esc(m.error)}</div>` : ''}
             </div>
+            ${userNote ? `<div class="chat-delivery-note" id="${noteId}" role="${m.error && m.delivery !== 'unknown' ? 'alert' : 'note'}">${esc(userNote)}</div>` : ''}
           `;
         }).join('');
       }
